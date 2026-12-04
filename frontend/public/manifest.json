@@ -1,0 +1,16 @@
+{
+  "name": "SkillPrep — B.Com, B.Sc. & CMA Prep",
+  "short_name": "SkillPrep",
+  "description": "Course-scoped exam prep, study planner, SM-2 flashcards, and Candy-Crush level progression for Indian undergraduates.",
+  "start_url": "/dashboard",
+  "display": "standalone",
+  "background_color": "#F6F6FA",
+  "theme_color": "#7C6CF6",
+  "icons": [
+    {
+      "src": "/next.svg",
+      "sizes": "192x192",
+      "type": "image/svg+xml"
+    }
+  ]
+}

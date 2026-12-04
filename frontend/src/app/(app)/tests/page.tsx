@@ -1,0 +1,401 @@
+"use client";
+
+import React, { Suspense, useEffect, useState } from "react";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Play, Clock, CheckCircle2, Star, Sparkles, SlidersHorizontal } from "lucide-react";
+
+interface CourseSubject {
+  id: number;
+  name: string;
+  topicCount: number;
+  questionCount: number;
+  topics: Array<{
+    id: number;
+    name: string;
+    questionCount: number;
+    isImportant: boolean;
+    isStarred: boolean;
+  }>;
+}
+
+interface AttemptSummary {
+  id: number;
+  title: string;
+  status: string;
+  score: number;
+  totalQuestions: number;
+  accuracy: number;
+}
+
+function TestsHubInner() {
+  const router = useRouter();
+  const params = useSearchParams();
+  const initialTrack = params.get("track") || "bcom";
+  const initialSubject = params.get("subjectId") || "all";
+
+  const [trackSlug, setTrackSlug] = useState<"bcom" | "bsc" | "cma">(
+    initialTrack === "bsc" || initialTrack === "cma" ? initialTrack : "bcom"
+  );
+  const [courseSubjects, setCourseSubjects] = useState<CourseSubject[]>([]);
+  const [recentAttempts, setRecentAttempts] = useState<AttemptSummary[]>([]);
+  const [subjectId, setSubjectId] = useState(initialSubject);
+  const [topicId, setTopicId] = useState("all");
+  const [difficulty, setDifficulty] = useState<"all" | "easy" | "medium" | "hard">("all");
+  const [questionCount, setQuestionCount] = useState(10);
+  const [durationMinutes, setDurationMinutes] = useState(15);
+  const [perSectionSeconds, setPerSectionSeconds] = useState(0);
+  const [showBuilder, setShowBuilder] = useState(false);
+  const [startingKey, setStartingKey] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    fetch(`/api/courses?track=${trackSlug}`)
+      .then((r) => r.json())
+      .then((d) => setCourseSubjects(d.subjects || []));
+
+    fetch(`/api/tests?track=${trackSlug}`)
+      .then((r) => r.json())
+      .then((d) => setRecentAttempts(d.recentAttempts || []));
+  }, [trackSlug]);
+
+  async function launchTest(key: string, payload: Record<string, unknown>) {
+    setError(null);
+    setStartingKey(key);
+    try {
+      const res = await fetch("/api/tests", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ trackSlug, ...payload }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || "Could not start test");
+        return;
+      }
+      router.push(`/tests/${data.attemptId}`);
+    } finally {
+      setStartingKey(null);
+    }
+  }
+
+  const activeSubject = courseSubjects.find((s) => String(s.id) === subjectId);
+  const filteredTopics = activeSubject
+    ? activeSubject.topics
+    : courseSubjects.flatMap((s) => s.topics);
+  const importantTopics = courseSubjects.flatMap((s) =>
+    s.topics
+      .filter((t) => t.isImportant || t.isStarred)
+      .map((t) => ({ ...t, subjectId: s.id, subjectName: s.name }))
+  );
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-extrabold">Structured Mock Tests</h1>
+          <p className="text-sm text-slate-500 dark:text-slate-400">
+            Pick your Course → choose a Subject Mock Test, ★ Important Topic Test, or Custom Builder.
+          </p>
+        </div>
+        <div className="flex gap-1.5">
+          {(["bcom", "bsc", "cma"] as const).map((slug) => (
+            <button
+              key={slug}
+              type="button"
+              onClick={() => {
+                setTrackSlug(slug);
+                setSubjectId("all");
+                setTopicId("all");
+              }}
+              className={`h-9 px-4 rounded-full text-xs font-extrabold uppercase ${
+                trackSlug === slug
+                  ? "bg-[#7C6CF6] text-white"
+                  : "bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700"
+              }`}
+            >
+              {slug}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {error && (
+        <p className="rounded-2xl bg-red-50 dark:bg-red-950/40 p-3 text-sm text-red-600">{error}</p>
+      )}
+
+      {/* 1. Full Course & Subject Structured Mock Tests */}
+      <section className="space-y-3">
+        <h2 className="text-xs font-bold uppercase text-slate-400">
+          Subject-Wise Timed Mock Tests ({courseSubjects.length} Subjects)
+        </h2>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+          {courseSubjects.map((sub, idx) => (
+            <div
+              key={sub.id}
+              className={`rounded-[26px] p-5 flex flex-col justify-between ${
+                idx % 2 === 0
+                  ? "bg-[#EFEAFE] dark:bg-violet-950/40"
+                  : "bg-[#E5F4EC] dark:bg-emerald-950/40"
+              }`}
+            >
+              <div>
+                <p className="text-[11px] font-bold uppercase text-slate-500 mb-1">
+                  {trackSlug.toUpperCase()} • {sub.topicCount} Topics • {sub.questionCount} Qs
+                </p>
+                <h3 className="text-base font-extrabold">{sub.name} — Full Mock</h3>
+                <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">
+                  20 Questions • 25 Minutes • Server-synced timer
+                </p>
+              </div>
+              <div className="flex gap-2 mt-4">
+                <button
+                  type="button"
+                  disabled={startingKey === `sub-${sub.id}`}
+                  onClick={() =>
+                    launchTest(`sub-${sub.id}`, {
+                      subjectId: sub.id,
+                      questionCount: Math.min(20, sub.questionCount || 10),
+                      durationMinutes: 25,
+                      title: `${sub.name} Full Mock Test`,
+                    })
+                  }
+                  className="h-10 px-4 rounded-full bg-[#7C6CF6] text-white text-xs font-bold inline-flex items-center gap-1.5"
+                >
+                  <Play className="h-3.5 w-3.5" />
+                  {startingKey === `sub-${sub.id}` ? "Starting..." : "Start Subject Mock"}
+                </button>
+                <Link
+                  href={`/courses/${sub.id}?track=${trackSlug}`}
+                  className="h-10 px-3.5 rounded-full bg-white/85 dark:bg-slate-900 text-xs font-bold inline-flex items-center"
+                >
+                  View Topics
+                </Link>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* 2. Important ★ Topic Drills */}
+      <section className="rounded-[26px] bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className="font-extrabold text-base flex items-center gap-2">
+            <Star className="h-4 w-4 fill-amber-400 text-amber-400" />
+            Important Topic Quick Mock Tests
+          </h2>
+          <button
+            type="button"
+            disabled={startingKey === "adaptive-week"}
+            onClick={() =>
+              launchTest("adaptive-week", {
+                adaptive: true,
+                questionCount: 10,
+                durationMinutes: 12,
+                title: `${trackSlug.toUpperCase()} Adaptive Mock of the Week`,
+              })
+            }
+            className="h-9 px-3.5 rounded-full bg-[#EFEAFE] text-[#5B4CE0] text-xs font-bold inline-flex items-center gap-1"
+          >
+            <Sparkles className="h-3.5 w-3.5" /> Adaptive Mix
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          {importantTopics.map((t) => (
+            <div
+              key={t.id}
+              className="rounded-2xl border border-slate-200 dark:border-slate-800 p-3.5 flex items-center justify-between gap-3"
+            >
+              <div className="min-w-0">
+                <p className="text-[11px] text-slate-400 truncate">{t.subjectName}</p>
+                <p className="text-sm font-bold truncate">{t.name}</p>
+              </div>
+              <button
+                type="button"
+                disabled={startingKey === `top-${t.id}`}
+                onClick={() =>
+                  launchTest(`top-${t.id}`, {
+                    subjectId: t.subjectId,
+                    topicId: t.id,
+                    questionCount: Math.max(3, t.questionCount || 4),
+                    durationMinutes: 8,
+                    title: `${t.name} Topic Test`,
+                  })
+                }
+                className="h-9 px-3 rounded-full bg-[#1C1C22] text-white text-xs font-bold shrink-0"
+              >
+                {startingKey === `top-${t.id}` ? "..." : "Start"}
+              </button>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* 3. Custom Test Builder Toggle */}
+      <section className="rounded-[26px] bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 space-y-4">
+        <button
+          type="button"
+          onClick={() => setShowBuilder((v) => !v)}
+          className="w-full flex items-center justify-between text-left"
+        >
+          <span className="font-extrabold text-base flex items-center gap-2">
+            <SlidersHorizontal className="h-4 w-4 text-[#7C6CF6]" />
+            Custom Mock Test Builder
+          </span>
+          <span className="text-xs font-bold text-[#7C6CF6]">
+            {showBuilder ? "Hide" : "Customize Subject, Topic & Timer"}
+          </span>
+        </button>
+
+        {showBuilder && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              launchTest("custom", {
+                subjectId: subjectId === "all" ? undefined : Number(subjectId),
+                topicId: topicId === "all" ? undefined : Number(topicId),
+                difficulty,
+                questionCount,
+                durationMinutes,
+                perSectionSeconds: perSectionSeconds > 0 ? perSectionSeconds : undefined,
+              });
+            }}
+            className="space-y-3 pt-2 border-t border-slate-100 dark:border-slate-800"
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <select
+                value={subjectId}
+                onChange={(e) => {
+                  setSubjectId(e.target.value);
+                  setTopicId("all");
+                }}
+                className="h-11 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm"
+              >
+                <option value="all">All Subjects</option>
+                {courseSubjects.map((s) => (
+                  <option key={s.id} value={String(s.id)}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={topicId}
+                onChange={(e) => setTopicId(e.target.value)}
+                className="h-11 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm"
+              >
+                <option value="all">All Topics</option>
+                {filteredTopics.map((t) => (
+                  <option key={t.id} value={String(t.id)}>
+                    {t.isImportant ? "★ " : ""}
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={difficulty}
+                onChange={(e) => setDifficulty(e.target.value as typeof difficulty)}
+                className="h-11 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm"
+              >
+                <option value="all">Mixed Difficulty</option>
+                <option value="easy">Easy</option>
+                <option value="medium">Medium</option>
+                <option value="hard">Hard</option>
+              </select>
+            </div>
+
+            <div className="grid grid-cols-3 gap-3">
+              <select
+                value={questionCount}
+                onChange={(e) => setQuestionCount(Number(e.target.value))}
+                className="h-11 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm"
+              >
+                {[5, 10, 15, 20, 30, 40].map((c) => (
+                  <option key={c} value={c}>
+                    {c} Questions
+                  </option>
+                ))}
+              </select>
+              <select
+                value={durationMinutes}
+                onChange={(e) => setDurationMinutes(Number(e.target.value))}
+                className="h-11 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm"
+              >
+                {[5, 10, 15, 20, 30, 45, 60].map((m) => (
+                  <option key={m} value={m}>
+                    {m} Min
+                  </option>
+                ))}
+              </select>
+              <select
+                value={perSectionSeconds}
+                onChange={(e) => setPerSectionSeconds(Number(e.target.value))}
+                className="h-11 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm"
+              >
+                <option value={0}>Single Timer</option>
+                <option value={60}>60s/Q Alert</option>
+                <option value={90}>90s/Q Alert</option>
+              </select>
+            </div>
+
+            <button
+              type="submit"
+              disabled={startingKey === "custom"}
+              className="h-11 px-6 rounded-full bg-[#7C6CF6] text-white text-sm font-bold inline-flex items-center gap-2"
+            >
+              <Play className="h-4 w-4" />
+              {startingKey === "custom" ? "Preparing..." : "Start Custom Test"}
+            </button>
+          </form>
+        )}
+      </section>
+
+      {/* Test History */}
+      <section className="rounded-[26px] border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
+        <h2 className="font-extrabold text-base mb-3">Your Test History</h2>
+        {recentAttempts.length === 0 ? (
+          <p className="text-sm text-slate-500">No tests attempted yet.</p>
+        ) : (
+          <div className="space-y-2.5">
+            {recentAttempts.map((a) => (
+              <Link
+                key={a.id}
+                href={a.status === "in_progress" ? `/tests/${a.id}` : `/tests/${a.id}/result`}
+                className="flex items-center justify-between rounded-2xl border border-slate-200 dark:border-slate-800 p-3.5"
+              >
+                <div>
+                  <p className="font-bold text-sm">{a.title}</p>
+                  <p className="text-xs text-slate-500 flex items-center gap-1.5 mt-0.5">
+                    {a.status === "in_progress" ? (
+                      <>
+                        <Clock className="h-3.5 w-3.5 text-amber-500" /> In progress — tap to resume
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 className="h-3.5 w-3.5 text-green-600" /> {a.score}/
+                        {a.totalQuestions} ({a.accuracy}%)
+                      </>
+                    )}
+                  </p>
+                </div>
+                <span className="text-xs font-bold px-3 py-1 rounded-full bg-[#EFEAFE] text-[#5B4CE0]">
+                  {a.status === "in_progress" ? "Resume" : "Result"}
+                </span>
+              </Link>
+            ))}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+export default function TestsHubPage() {
+  return (
+    <Suspense fallback={<div className="p-6 text-sm">Loading mock tests...</div>}>
+      <TestsHubInner />
+    </Suspense>
+  );
+}
