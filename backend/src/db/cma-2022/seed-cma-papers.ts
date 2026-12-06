@@ -4,10 +4,16 @@ import { CMA_SYLLABUS_2022 } from "@/lib/cma-syllabus-2022";
 import { normalizeQuestionFingerprint } from "@/lib/no-repeat-engine";
 import { ensureNoRepeatSchema } from "@/lib/question-history";
 import { PAPER_1_QUESTIONS } from "./paper-01";
+import { PAPER_2_QUESTIONS } from "./paper-02";
+import { PAPER_3_QUESTIONS } from "./paper-03";
+import { PAPER_4_QUESTIONS } from "./paper-04";
 import type { StructuredCmaQuestion } from "./types";
 
 export const ALL_STRUCTURED_CMA_QUESTIONS: StructuredCmaQuestion[] = [
   ...PAPER_1_QUESTIONS,
+  ...PAPER_2_QUESTIONS,
+  ...PAPER_3_QUESTIONS,
+  ...PAPER_4_QUESTIONS,
 ];
 
 function slugify(input: string): string {

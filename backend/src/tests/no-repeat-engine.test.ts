@@ -7,7 +7,7 @@ import {
   type QuestionAttemptState,
 } from "../lib/no-repeat-engine";
 import { CMA_SYLLABUS_2022, getCmaPapersByStage } from "../lib/cma-syllabus-2022";
-import { PAPER_1_QUESTIONS } from "../db/cma-2022/paper-01";
+import { ALL_STRUCTURED_CMA_QUESTIONS } from "../db/cma-2022/seed-cma-papers";
 
 function makePool(n: number) {
   return Array.from({ length: n }, (_, i) => ({
@@ -216,29 +216,31 @@ describe("CMA Syllabus 2022 Single Config", () => {
     }
   });
 
-  it("Paper 1 expanded question bank has >= 50 Qs per chapter, >= 100 total, valid schema, and zero duplicates", () => {
-    expect(PAPER_1_QUESTIONS.length).toBeGreaterThanOrEqual(100);
+  it("All expanded Foundation papers (P1-P4) have >= 50 Qs per chapter, >= 100 Qs per paper, valid schema, and zero duplicates", () => {
     const deduped = deduplicateQuestionItems(
-      PAPER_1_QUESTIONS.map((q) => ({ text: q.question }))
+      ALL_STRUCTURED_CMA_QUESTIONS.map((q) => ({ text: q.question }))
     );
-    expect(deduped).toHaveLength(PAPER_1_QUESTIONS.length);
+    expect(deduped).toHaveLength(ALL_STRUCTURED_CMA_QUESTIONS.length);
 
-    const p1 = CMA_SYLLABUS_2022.find((p) => p.paperCode === "P1")!;
-    const byChapter = new Map<string, number>();
+    for (const paperCode of ["P1", "P2", "P3", "P4"]) {
+      const paperCfg = CMA_SYLLABUS_2022.find((p) => p.paperCode === paperCode)!;
+      const paperQs = ALL_STRUCTURED_CMA_QUESTIONS.filter((q) => q.paper === paperCode);
+      expect(paperQs.length).toBeGreaterThanOrEqual(100);
 
-    for (const q of PAPER_1_QUESTIONS) {
-      expect(q.paper).toBe("P1");
-      expect(q.stage).toBe("foundation");
-      expect(q.options.length).toBeGreaterThanOrEqual(2);
-      expect(q.correctAnswer).toBeGreaterThanOrEqual(0);
-      expect(q.correctAnswer).toBeLessThan(q.options.length);
-      expect(q.explanation.trim().length).toBeGreaterThan(10);
-      expect(p1.chapters.some((c) => c.name === q.chapter)).toBe(true);
-      byChapter.set(q.chapter, (byChapter.get(q.chapter) ?? 0) + 1);
-    }
+      const byChapter = new Map<string, number>();
+      for (const q of paperQs) {
+        expect(q.stage).toBe("foundation");
+        expect(q.options.length).toBeGreaterThanOrEqual(2);
+        expect(q.correctAnswer).toBeGreaterThanOrEqual(0);
+        expect(q.correctAnswer).toBeLessThan(q.options.length);
+        expect(q.explanation.trim().length).toBeGreaterThan(10);
+        expect(paperCfg.chapters.some((c) => c.name === q.chapter)).toBe(true);
+        byChapter.set(q.chapter, (byChapter.get(q.chapter) ?? 0) + 1);
+      }
 
-    for (const ch of p1.chapters) {
-      expect(byChapter.get(ch.name) ?? 0).toBeGreaterThanOrEqual(50);
+      for (const ch of paperCfg.chapters) {
+        expect(byChapter.get(ch.name) ?? 0).toBeGreaterThanOrEqual(50);
+      }
     }
   });
 });
