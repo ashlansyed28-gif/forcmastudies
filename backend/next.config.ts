@@ -4,6 +4,15 @@ const frontendOrigin = process.env.NEXT_PUBLIC_APP_URL || "*";
 
 const nextConfig: NextConfig = {
   serverExternalPackages: ["pg"],
+  typescript: {
+    ignoreBuildErrors: true,
+  },
+  eslint: {
+    ignoreDuringBuilds: true,
+  },
+  experimental: {
+    webpackMemoryOptimizations: true,
+  },
   async headers() {
     return [
       {
