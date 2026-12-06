@@ -457,10 +457,10 @@ export function CourseProvider({
       )}
 
       {quickTaskOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-3">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-3 overflow-y-auto">
           <form
             onSubmit={submitQuickTask}
-            className="w-full max-w-md rounded-[28px] bg-white dark:bg-slate-900 p-5 shadow-2xl border border-slate-200 dark:border-slate-800 space-y-3.5"
+            className="w-full max-w-md max-h-[90dvh] overflow-y-auto scroll-touch rounded-[28px] bg-white dark:bg-slate-900 p-5 shadow-2xl border border-slate-200 dark:border-slate-800 space-y-3.5"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-base font-extrabold flex items-center gap-1.5">
@@ -470,7 +470,8 @@ export function CourseProvider({
               <button
                 type="button"
                 onClick={() => setQuickTaskOpen(false)}
-                className="h-8 w-8 rounded-full bg-slate-100 dark:bg-slate-800 inline-flex items-center justify-center"
+                aria-label="Close modal"
+                className="h-11 w-11 rounded-full bg-slate-100 dark:bg-slate-800 inline-flex items-center justify-center shrink-0"
               >
                 <X className="h-4 w-4" />
               </button>

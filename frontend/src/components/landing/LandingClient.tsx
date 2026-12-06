@@ -58,7 +58,7 @@ export function LandingClient() {
   }
 
   return (
-    <div data-track={selectedTrack} className="min-h-screen flex flex-col bg-[#F6F6FA] dark:bg-slate-950">
+    <div data-track={selectedTrack} className="min-h-[100dvh] flex flex-col overflow-x-clip bg-[#F6F6FA] dark:bg-slate-950">
       <header className="sticky top-0 z-20 bg-[#F6F6FA]/90 dark:bg-slate-950/90 backdrop-blur">
         <div className="mx-auto flex h-14 max-w-5xl items-center justify-between px-4">
           <div className="flex items-center gap-2 font-extrabold text-lg">

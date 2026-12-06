@@ -1,3 +1,9 @@
+import {
+  deduplicateQuestionItems,
+  seededFisherYatesShuffle,
+  shuffleOptionsWithCorrectIndex,
+} from "../no-repeat-engine";
+
 export const MAX_QUIZ_QUESTIONS = 5;
 
 export interface QuizQuestionItem {
@@ -869,32 +875,41 @@ export const CURATED_QUIZ_DECKS: QuizGameDeck[] = [
 ];
 
 /**
- * Normalizes any DB + curated pool strictly down to at most MAX_QUIZ_QUESTIONS (5)
- * playable 4-option MCQs with sensible hints & explanations.
+ * Builds up to MAX_QUIZ_QUESTIONS (5) playable MCQs with deduplication, seeded
+ * Fisher-Yates question shuffle, and option-order shuffling so replays don't repeat verbatim.
  */
 export function buildFiveQuestionDeck(
   dbItems: QuizQuestionItem[],
-  fallbackItems: QuizQuestionItem[] = []
+  fallbackItems: QuizQuestionItem[] = [],
+  options: { seed?: string | number; shuffle?: boolean } = {}
 ): QuizQuestionItem[] {
-  const seenPrompts = new Set<string>();
-  const combined: QuizQuestionItem[] = [];
+  const validPool = deduplicateQuestionItems([...dbItems, ...fallbackItems]).filter(
+    (item) =>
+      item.prompt.trim().length > 0 &&
+      Array.isArray(item.options) &&
+      item.options.length >= 2 &&
+      item.correctIndex >= 0 &&
+      item.correctIndex < item.options.length
+  );
 
-  for (const item of [...dbItems, ...fallbackItems]) {
-    const cleanPrompt = item.prompt.trim();
-    if (!cleanPrompt || seenPrompts.has(cleanPrompt.toLowerCase())) continue;
-    if (!Array.isArray(item.options) || item.options.length < 2) continue;
-    if (item.correctIndex < 0 || item.correctIndex >= item.options.length) continue;
+  const shouldShuffle = options.shuffle !== false;
+  const seed = options.seed ?? Date.now();
+  const orderedPool = shouldShuffle
+    ? seededFisherYatesShuffle(validPool, seed)
+    : validPool;
 
-    seenPrompts.add(cleanPrompt.toLowerCase());
-    combined.push({
+  return orderedPool.slice(0, MAX_QUIZ_QUESTIONS).map((item, idx) => {
+    const slicedOpts = item.options.slice(0, 4);
+    const shuffledOpts = shouldShuffle
+      ? shuffleOptionsWithCorrectIndex(slicedOpts, item.correctIndex, `${seed}:opt:${idx}`)
+      : { options: slicedOpts, correctIndex: item.correctIndex };
+
+    return {
       ...item,
-      options: item.options.slice(0, 4),
+      options: shuffledOpts.options,
+      correctIndex: shuffledOpts.correctIndex,
       hint: item.hint || `Focus on core concepts in ${item.topicName || item.subjectName}.`,
       explanation: item.explanation || "Verified syllabus concept answer.",
-    });
-
-    if (combined.length >= MAX_QUIZ_QUESTIONS) break;
-  }
-
-  return combined.slice(0, MAX_QUIZ_QUESTIONS);
+    };
+  });
 }

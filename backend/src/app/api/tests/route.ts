@@ -1,8 +1,7 @@
 import { NextResponse } from "next/server";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import {
   db,
-  questions,
   subjects,
   topics,
   tracks,
@@ -18,6 +17,14 @@ import { resolveStrictCourse } from "@/lib/course-scope";
 import { startTestSchema } from "@/lib/validators";
 import { logStudentActivity } from "@/lib/activity-logger";
 import { getUserAdaptiveTargetDifficulty } from "@/lib/live-engine/pipeline";
+import { CMA_SYLLABUS_2022 } from "@/lib/cma-syllabus-2022";
+import {
+  seededFisherYatesShuffle,
+  selectQuestionsWithHistory,
+  shuffleOptionsWithCorrectIndex,
+} from "@/lib/no-repeat-engine";
+import { loadUserQuestionHistory, markQuestionsDealt } from "@/lib/question-history";
+import { queryFilteredQuestionPool } from "@/lib/question-pool-query";
 
 export async function GET(req: Request) {
   try {
@@ -72,6 +79,7 @@ export async function GET(req: Request) {
       subjects: trackSubjects,
       topics: trackTopics,
       recentAttempts,
+      syllabus: track.slug === "cma" ? CMA_SYLLABUS_2022 : [],
     });
   } catch (err) {
     console.error("Tests GET error:", err);
@@ -205,31 +213,53 @@ export async function POST(req: Request) {
 
     const qCount = !user ? 5 : d.questionCount;
     const durationMinutes = !user ? 5 : d.durationMinutes;
+    const requestedMode =
+      d.mode === "revise_mistakes"
+        ? "revise_mistakes"
+        : d.chapter || d.topicId
+          ? "chapter"
+          : "mock";
+    const historyMode: "mock" | "chapter" =
+      requestedMode === "chapter" ? "chapter" : "mock";
 
-    const conditions = [
-      eq(questions.trackId, track.id),
-      eq(questions.isActive, true),
-      eq(questions.isOutdated, false),
-    ];
-    if (d.subjectId) conditions.push(eq(questions.subjectId, d.subjectId));
-    if (d.topicId) conditions.push(eq(questions.topicId, d.topicId));
+    let difficultyFilter = d.difficulty && d.difficulty !== "all" ? d.difficulty : undefined;
     if (body.adaptive && user) {
-      const targetDiff = await getUserAdaptiveTargetDifficulty(user.id);
-      conditions.push(eq(questions.difficulty, targetDiff));
-    } else if (d.difficulty && d.difficulty !== "all") {
-      conditions.push(eq(questions.difficulty, d.difficulty));
+      difficultyFilter = await getUserAdaptiveTargetDifficulty(user.id);
     }
 
-    const selectedQuestions = await db
-      .select({ id: questions.id })
-      .from(questions)
-      .where(and(...conditions))
-      .orderBy(sql`random()`)
-      .limit(qCount);
+    const { rows: poolRows } = await queryFilteredQuestionPool({
+      trackSlug: track.slug,
+      stage: d.stage,
+      paperCode: d.paperCode,
+      chapter: d.chapter,
+      subjectId: d.subjectId,
+      topicId: d.topicId,
+      difficulty: difficultyFilter,
+    });
 
-    if (selectedQuestions.length === 0) {
+    const historyMap = await loadUserQuestionHistory({
+      userId: user?.id ?? null,
+      guestToken,
+      mode: historyMode,
+      questionIds: poolRows.map((r) => r.id),
+    });
+
+    const initialSelection = selectQuestionsWithHistory({
+      pool: poolRows,
+      historyByQuestionId: historyMap,
+      count: qCount,
+      mode: requestedMode,
+      seed: `pre-${Date.now()}-${track.id}`,
+    });
+
+    if (initialSelection.selected.length === 0) {
       return NextResponse.json(
-        { error: "No questions matched your selected filters. Try broadening your selection." },
+        {
+          error:
+            requestedMode === "revise_mistakes"
+              ? "No mistaken questions to revise in this filter yet!"
+              : "No questions matched your selected filters. Try broadening your selection.",
+        },
         { status: 400 }
       );
     }
@@ -240,7 +270,9 @@ export async function POST(req: Request) {
       d.title ||
       (!user
         ? `${track.name} Sample Mock Test`
-        : `${track.name} Mock Test (${selectedQuestions.length} Qs)`);
+        : requestedMode === "revise_mistakes"
+          ? `Revise Mistakes (${initialSelection.selected.length} Qs)`
+          : `${track.name} Mock Test (${initialSelection.selected.length} Qs)`);
 
     const [attempt] = await db
       .insert(testAttempts)
@@ -252,35 +284,62 @@ export async function POST(req: Request) {
         status: "in_progress",
         startedAt,
         endsAt,
-        totalQuestions: selectedQuestions.length,
+        totalQuestions: initialSelection.selected.length,
         configSnapshotJson: {
+          stage: d.stage,
+          paperCode: d.paperCode,
+          chapter: d.chapter,
+          mode: requestedMode,
           subjectId: d.subjectId,
           topicId: d.topicId,
           difficulty: d.difficulty,
-          questionCount: selectedQuestions.length,
+          questionCount: initialSelection.selected.length,
           durationMinutes,
           perSectionSeconds: d.perSectionSeconds,
         },
       })
       .returning();
 
-    for (let i = 0; i < selectedQuestions.length; i++) {
+    // Re-shuffle question order and option order deterministically using the attempt ID as seed
+    const attemptOrdered = seededFisherYatesShuffle(initialSelection.selected, attempt.id);
+
+    for (let i = 0; i < attemptOrdered.length; i++) {
+      const q = attemptOrdered[i];
+      const optShuffle = shuffleOptionsWithCorrectIndex(
+        q.optionsJson,
+        q.correctIndex,
+        `${attempt.id}:q:${q.id}`
+      );
       await db.insert(attemptAnswers).values({
         attemptId: attempt.id,
-        questionId: selectedQuestions[i].id,
+        questionId: q.id,
         orderIndex: i,
+        optionOrderJson: optShuffle.order,
       });
     }
+
+    await markQuestionsDealt({
+      userId: user?.id ?? null,
+      guestToken,
+      mode: historyMode,
+      pickedQuestionIds: attemptOrdered.map((q) => q.id),
+      cycleResetIds: initialSelection.cycleResetIds,
+    });
 
     if (user) {
       await logStudentActivity(user.id, "test_started", String(attempt.id), {
         title,
-        questionCount: selectedQuestions.length,
+        questionCount: attemptOrdered.length,
         durationMinutes,
       });
     }
 
-    return NextResponse.json({ attemptId: attempt.id });
+    return NextResponse.json({
+      attemptId: attempt.id,
+      newCountInPool: initialSelection.newCountInPool,
+      revisionCountInPool: initialSelection.revisionCountInPool,
+      cycleResetTriggered: initialSelection.cycleResetTriggered,
+    });
   } catch (err) {
     console.error("Start test error:", err);
     return NextResponse.json({ error: "Could not start test" }, { status: 500 });

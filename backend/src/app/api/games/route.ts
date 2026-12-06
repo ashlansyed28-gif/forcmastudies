@@ -29,6 +29,17 @@ import {
   buildFiveQuestionDeck,
   type QuizQuestionItem,
 } from "@/lib/games/quiz-bank";
+import { CMA_SYLLABUS_2022, findCmaPaperByCodeOrSubject } from "@/lib/cma-syllabus-2022";
+import {
+  computePoolProgressCounts,
+  deduplicateQuestionItems,
+  selectQuestionsWithHistory,
+} from "@/lib/no-repeat-engine";
+import {
+  loadUserQuestionHistory,
+  markQuestionsDealt,
+  recordQuestionOutcomes,
+} from "@/lib/question-history";
 
 function getCanonicalNames(slug: string): string[] | null {
   if (slug === "bcom") return BCOM_FULL_SUBJECTS.map((s) => s.name);
@@ -88,6 +99,10 @@ export async function GET(req: Request) {
     const user = await requireUser();
     const url = new URL(req.url);
     const requestedSubjectId = Number(url.searchParams.get("subjectId") || 0);
+    const stageParam = url.searchParams.get("stage");
+    const paperCodeParam = url.searchParams.get("paperCode");
+    const chapterParam = url.searchParams.get("chapter");
+    const seed = url.searchParams.get("seed") || `${Date.now()}-${Math.random()}`;
 
     // Strictly enforce the user's active course (prevent cross-course ?track= override)
     const activeTrackSlug: "bcom" | "bsc" | "cma" =
@@ -151,6 +166,9 @@ export async function GET(req: Request) {
             difficulty: questions.difficulty,
             yearTag: questions.yearTag,
             frequencyCount: questions.frequencyCount,
+            stage: questions.stage,
+            paperCode: questions.paperCode,
+            chapter: questions.chapter,
           })
           .from(questions)
           .innerJoin(subjects, eq(questions.subjectId, subjects.id))
@@ -162,11 +180,28 @@ export async function GET(req: Request) {
               eq(questions.isOutdated, false)
             )
           )
-          .orderBy(desc(questions.frequencyCount), desc(questions.id))
-          .limit(300)
       : [];
 
-    const toQuizItem = (r: (typeof dbQuestionRows)[number]): QuizQuestionItem => ({
+    const filteredDbRows = dbQuestionRows.filter((r) => {
+      const inferred = findCmaPaperByCodeOrSubject(r.paperCode, r.subjectName);
+      const effStage = (r.stage || inferred?.stage || "").toLowerCase();
+      const effPaper = (r.paperCode || inferred?.paperCode || "").toUpperCase();
+      const effChapter = (r.chapter || r.topicName || "").toLowerCase();
+      if (stageParam && stageParam !== "all" && effStage !== stageParam.toLowerCase()) return false;
+      if (paperCodeParam && paperCodeParam !== "all" && effPaper !== paperCodeParam.toUpperCase()) return false;
+      if (chapterParam && chapterParam !== "all" && !effChapter.includes(chapterParam.toLowerCase())) return false;
+      return true;
+    });
+
+    const uniqueDbRows = deduplicateQuestionItems(filteredDbRows);
+    const historyMap = await loadUserQuestionHistory({
+      userId: user.id,
+      mode: "game",
+      questionIds: uniqueDbRows.map((r) => r.id),
+    });
+    const gameProgress = computePoolProgressCounts(uniqueDbRows, historyMap);
+
+    const toQuizItem = (r: (typeof uniqueDbRows)[number]): QuizQuestionItem => ({
       id: r.id,
       prompt: r.prompt,
       options: Array.isArray(r.options) ? r.options : [],
@@ -180,15 +215,53 @@ export async function GET(req: Request) {
       yearTag: r.yearTag,
     });
 
-    const mappedDbQuestions = dbQuestionRows.map(toQuizItem);
+    const mappedDbQuestions = uniqueDbRows.map(toQuizItem);
+    const dealtGameIds = new Set<number>();
 
-    // Group DB questions by subjectId so every subject tile can launch a 5-Q Sprint
-    const questionsBySubject = new Map<number, QuizQuestionItem[]>();
-    for (let i = 0; i < dbQuestionRows.length; i++) {
-      const row = dbQuestionRows[i];
-      const list = questionsBySubject.get(row.subjectId) || [];
-      list.push(mappedDbQuestions[i]);
-      questionsBySubject.set(row.subjectId, list);
+    const pickNoRepeatDeck = (
+      pool: Array<(typeof uniqueDbRows)[number]>,
+      fallback: QuizQuestionItem[],
+      deckSeed: string,
+      deckMode: "game" | "revise_mistakes" = "game"
+    ): QuizQuestionItem[] => {
+      if (pool.length === 0) {
+        return deckMode === "revise_mistakes"
+          ? []
+          : buildFiveQuestionDeck([], fallback, { seed: deckSeed, shuffle: true });
+      }
+      const sel = selectQuestionsWithHistory({
+        pool: pool.map((p) => ({
+          ...p,
+          optionsJson: Array.isArray(p.options) ? p.options : [],
+        })),
+        historyByQuestionId: historyMap,
+        count: MAX_QUIZ_QUESTIONS,
+        mode: deckMode,
+        seed: deckSeed,
+      });
+      for (const q of sel.selected) dealtGameIds.add(q.id);
+      const selectedItems = sel.selected.map((q) => {
+        const perm = sel.optionOrders[q.id];
+        const base = toQuizItem(q);
+        return perm
+          ? { ...base, options: perm.options, correctIndex: perm.correctIndex }
+          : base;
+      });
+      if (deckMode === "revise_mistakes" || selectedItems.length >= MAX_QUIZ_QUESTIONS) {
+        return selectedItems;
+      }
+      return buildFiveQuestionDeck(selectedItems, fallback, {
+        seed: `${deckSeed}:fill`,
+        shuffle: false,
+      });
+    };
+
+    // Group DB questions by subjectId so every subject tile can launch a non-repeating 5-Q Sprint
+    const rowsBySubject = new Map<number, Array<(typeof uniqueDbRows)[number]>>();
+    for (const row of uniqueDbRows) {
+      const list = rowsBySubject.get(row.subjectId) || [];
+      list.push(row);
+      rowsBySubject.set(row.subjectId, list);
     }
 
     const trackFallbackPool = CURATED_QUIZ_DECKS.filter((d) => d.track === activeTrackSlug).flatMap(
@@ -196,14 +269,15 @@ export async function GET(req: Request) {
     );
 
     const subjectQuizzes = orderedSubjects.map((s) => {
-      const subjDb = questionsBySubject.get(s.id) || [];
+      const subjDb = rowsBySubject.get(s.id) || [];
       const sameKeywords = trackFallbackPool.filter((q) =>
         q.subjectName.toLowerCase().includes(s.name.toLowerCase()) ||
         s.name.toLowerCase().includes(q.subjectName.toLowerCase())
       );
-      const deckQuestions = buildFiveQuestionDeck(
+      const deckQuestions = pickNoRepeatDeck(
         subjDb,
-        sameKeywords.length > 0 ? sameKeywords : trackFallbackPool
+        sameKeywords.length > 0 ? sameKeywords : trackFallbackPool,
+        `${seed}:subj:${s.id}`
       );
       return {
         id: s.id,
@@ -216,9 +290,9 @@ export async function GET(req: Request) {
       };
     });
 
-    // Build curated + DB enriched game mode decks (strictly <= 5 questions per deck)
+    // Build curated + DB enriched game mode decks (strictly <= 5 questions per deck, no repeats)
     const decks = CURATED_QUIZ_DECKS.filter((d) => d.track === activeTrackSlug).map((deck) => {
-      const matchingDb = mappedDbQuestions.filter((q) =>
+      const matchingDb = uniqueDbRows.filter((q) =>
         deck.subjectMatchKeywords.some((kw) =>
           q.subjectName.toLowerCase().includes(kw.toLowerCase())
         )
@@ -231,22 +305,50 @@ export async function GET(req: Request) {
         topicSlug: deck.topicSlug,
         iconKey: deck.iconKey,
         playersCount: deck.playersCount,
-        questions: buildFiveQuestionDeck(matchingDb, deck.questions),
+        questions: pickNoRepeatDeck(matchingDb, deck.questions, `${seed}:deck:${deck.slug}`),
       };
     });
 
-    // Dedicated "Daily Mixed Topper 5" using top repeated DB questions first
+    // Dedicated "Revise Mistakes" deck when user has previous mistakes in Game mode
+    const mistakeQuestions = pickNoRepeatDeck(
+      uniqueDbRows,
+      [],
+      `${seed}:revise`,
+      "revise_mistakes"
+    );
+    if (mistakeQuestions.length > 0) {
+      decks.unshift({
+        slug: `${activeTrackSlug}-revise-mistakes`,
+        track: activeTrackSlug,
+        title: `Revise Mistakes (${gameProgress.revisionCount})`,
+        subtitle: `Priority Wrong Answers • ${mistakeQuestions.length} Questions`,
+        topicSlug: mistakeQuestions[0]?.topicSlug || "",
+        iconKey: "compass",
+        playersCount: gameProgress.revisionCount,
+        questions: mistakeQuestions,
+      });
+    }
+
+    // Dedicated "Daily Mixed Topper 5" using No-Repeat Engine
     if (mappedDbQuestions.length > 0) {
       decks.unshift({
         slug: `${activeTrackSlug}-topper-mixed-5`,
         track: activeTrackSlug,
-        title: `${activeTrackSlug.toUpperCase()} Topper 5`,
-        subtitle: "Most Repeated • 5 Questions",
+        title: `${activeTrackSlug.toUpperCase()} No-Repeat 5`,
+        subtitle: `${gameProgress.newCount} New / ${gameProgress.revisionCount} Revision`,
         topicSlug: mappedDbQuestions[0]?.topicSlug || "",
         iconKey: "sword",
         playersCount: 3180,
-        questions: buildFiveQuestionDeck(mappedDbQuestions, trackFallbackPool),
+        questions: pickNoRepeatDeck(uniqueDbRows, trackFallbackPool, `${seed}:topper`),
       });
+    }
+
+    if (dealtGameIds.size > 0) {
+      await markQuestionsDealt({
+        userId: user.id,
+        mode: "game",
+        pickedQuestionIds: Array.from(dealtGameIds),
+      }).catch(() => {});
     }
 
     const requestedSubjectQuiz = requestedSubjectId
@@ -256,6 +358,8 @@ export async function GET(req: Request) {
     return NextResponse.json({
       trackSlug: activeTrackSlug,
       maxQuestionsPerQuiz: MAX_QUIZ_QUESTIONS,
+      gameProgress,
+      syllabus: activeTrackSlug === "cma" ? CMA_SYLLABUS_2022 : [],
       userProfile: {
         name: user.nickname || user.email.split("@")[0] || "Scholar",
         avatarId: user.avatarId || "owl",
@@ -283,6 +387,14 @@ const scoreSchema = z.object({
   score: z.coerce.number().int().min(0).max(10000),
   correctCount: z.coerce.number().int().min(0).max(MAX_QUIZ_QUESTIONS).optional(),
   totalQuestions: z.coerce.number().int().min(1).max(MAX_QUIZ_QUESTIONS).optional(),
+  outcomes: z
+    .array(
+      z.object({
+        questionId: z.coerce.number().int().positive(),
+        isCorrect: z.boolean(),
+      })
+    )
+    .optional(),
 });
 
 export async function POST(req: Request) {
@@ -336,6 +448,14 @@ export async function POST(req: Request) {
       "game_played",
       user.timezone
     );
+
+    if (parsed.data.outcomes && parsed.data.outcomes.length > 0) {
+      await recordQuestionOutcomes({
+        userId: user.id,
+        mode: "game",
+        outcomes: parsed.data.outcomes,
+      }).catch(() => {});
+    }
 
     const updatedStats = await computeUserGameStats(user.id);
 

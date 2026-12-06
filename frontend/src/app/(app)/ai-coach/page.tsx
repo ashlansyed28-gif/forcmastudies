@@ -385,7 +385,7 @@ export default function AiCoachPage() {
             ))}
           </div>
 
-          <div className="space-y-3 max-h-[380px] overflow-y-auto pr-1">
+          <div className="space-y-3 md:max-h-[520px] md:overflow-y-auto scroll-touch pr-1">
             {messages.length === 0 ? (
               <div className="text-sm text-slate-500 py-8 text-center">
                 Tap a quick doubt above or type your {trackSlug.toUpperCase()} question below!

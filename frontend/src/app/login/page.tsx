@@ -40,7 +40,7 @@ function LoginForm() {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center px-4 py-8">
+    <div className="min-h-[100dvh] flex items-start sm:items-center justify-center px-4 py-8 pb-[calc(2rem+env(safe-area-inset-bottom))]">
       <div className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-sm">
         <Link
           href="/"

@@ -13,8 +13,15 @@ import {
   Bookmark,
   CheckCircle2,
   XCircle,
+  RotateCcw,
+  Trash2,
 } from "lucide-react";
 import { useCourse } from "@/components/providers/CourseProvider";
+import {
+  CMA_SYLLABUS_2022,
+  getCmaPapersByStage,
+  type CmaStage,
+} from "@/lib/cma-syllabus-2022";
 
 interface QuestionItem {
   id: number;
@@ -65,10 +72,27 @@ function QuestionBankInner() {
   const [questions, setQuestions] = useState<QuestionItem[]>([]);
   const [subjectId, setSubjectId] = useState(initialSubject);
   const [topicId, setTopicId] = useState(initialTopic);
+  const [stage, setStage] = useState<"all" | CmaStage>("all");
+  const [paperCode, setPaperCode] = useState("all");
+  const [chapter, setChapter] = useState("all");
   const [difficulty, setDifficulty] = useState("all");
-  const [view, setView] = useState<"all" | "repeated" | "updated">(
-    initialView === "updated" ? "updated" : initialView === "repeated" ? "repeated" : "all"
+  const [view, setView] = useState<"no_repeat" | "revise_mistakes" | "all" | "repeated" | "updated">(
+    initialView === "updated"
+      ? "updated"
+      : initialView === "repeated"
+        ? "repeated"
+        : initialView === "revise_mistakes"
+          ? "revise_mistakes"
+          : "no_repeat"
   );
+  const [seed, setSeed] = useState(() => String(Date.now()));
+  const [progressCounts, setProgressCounts] = useState<{
+    newCount: number;
+    revisionCount: number;
+    totalUniquePool: number;
+  }>({ newCount: 0, revisionCount: 0, totalUniquePool: 0 });
+  const [confirmResetOpen, setConfirmResetOpen] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const [revealed, setRevealed] = useState<Record<number, boolean>>({});
   const [chosenOpt, setChosenOpt] = useState<Record<number, number | null>>({});
   const [reportTargetId, setReportTargetId] = useState<number | null>(null);
@@ -102,17 +126,54 @@ function QuestionBankInner() {
       difficulty,
       view,
       page: String(page),
+      seed,
     });
+    if (trackSlug === "cma" && stage !== "all") q.set("stage", stage);
+    if (trackSlug === "cma" && paperCode !== "all") q.set("paperCode", paperCode);
+    if (trackSlug === "cma" && chapter !== "all") q.set("chapter", chapter);
+
     const r = await fetch(`/api/questions?${q.toString()}`);
     if (!r.ok) return;
     const d = await r.json();
     setQuestions(d.questions || []);
     setHasMore(Boolean(d.hasMore));
-  }, [trackSlug, subjectId, topicId, difficulty, view, page]);
+    if (d.progress) {
+      setProgressCounts(d.progress);
+    }
+    if (d.cycleResetTriggered) {
+      setSyncNotice("Completed full question cycle! Correctly answered items reset; mistakes remain prioritized.");
+      setTimeout(() => setSyncNotice(null), 4000);
+    }
+  }, [trackSlug, subjectId, topicId, stage, paperCode, chapter, difficulty, view, page, seed]);
 
   useEffect(() => {
     loadQuestions();
   }, [loadQuestions]);
+
+  async function recordAttemptOutcome(questionId: number, isCorrect: boolean) {
+    const mode = trackSlug === "cma" && chapter !== "all" ? "chapter" : "bank";
+    await fetch("/api/question-progress", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode, outcomes: [{ questionId, isCorrect }] }),
+    }).catch(() => {});
+  }
+
+  async function handleResetProgress() {
+    setResetting(true);
+    try {
+      await fetch("/api/question-progress?mode=bank", { method: "DELETE" });
+      await fetch("/api/question-progress?mode=chapter", { method: "DELETE" });
+      setConfirmResetOpen(false);
+      setChosenOpt({});
+      setRevealed({});
+      setSeed(String(Date.now()));
+      setSyncNotice("Question Bank progress reset. All questions are marked New!");
+      setTimeout(() => setSyncNotice(null), 3500);
+    } finally {
+      setResetting(false);
+    }
+  }
 
   async function syncRealTimeQuestions() {
     setSyncingLive(true);
@@ -178,6 +239,11 @@ function QuestionBankInner() {
   const visibleTopics = activeSubject
     ? activeSubject.topics
     : courseSubjects.flatMap((s) => s.topics);
+  const stagePapers = getCmaPapersByStage(stage);
+  const selectedPaperObj =
+    paperCode !== "all"
+      ? CMA_SYLLABUS_2022.find((p) => p.paperCode === paperCode) ?? null
+      : null;
 
   return (
     <div className="max-w-md md:max-w-4xl mx-auto space-y-5">
@@ -185,66 +251,122 @@ function QuestionBankInner() {
         <div>
           <h1 className="text-2xl font-extrabold">Structured Question Bank</h1>
           <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-            Select Subject → Topic (★ Important) • Tap any option to practice & Save to review later.
+            No-Repeat mode shows unseen questions first + ~25% mistake revision.
           </p>
         </div>
 
-        <button
-          type="button"
-          disabled={syncingLive}
-          onClick={syncRealTimeQuestions}
-          className="h-10 px-4 rounded-full bg-[#1C1C22] hover:bg-slate-800 disabled:opacity-60 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shrink-0 shadow-xs"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${syncingLive ? "animate-spin" : ""}`} />
-          {syncingLive ? "Researching Live Web..." : "Sync Live Questions"}
-        </button>
-      </div>
-
-      {/* View Filter Switcher */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <span className="rounded-full bg-[#EFEAFE] text-[#5B4CE0] px-3.5 py-1.5 text-xs font-extrabold uppercase">
-          Course: {trackSlug}
-        </span>
-
-        <div className="flex rounded-full border border-slate-200 dark:border-slate-700 p-1 bg-white dark:bg-slate-900">
+        <div className="flex flex-wrap gap-2">
           <button
             type="button"
-            onClick={() => {
-              setView("all");
-              setPage(1);
-            }}
-            className={`px-3 h-8 rounded-full text-xs font-bold ${
-              view === "all" ? "bg-[#7C6CF6] text-white" : ""
-            }`}
+            disabled={syncingLive}
+            onClick={syncRealTimeQuestions}
+            className="min-h-[44px] px-4 rounded-full bg-[#1C1C22] hover:bg-slate-800 disabled:opacity-60 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shrink-0 shadow-xs"
           >
-            All
+            <RefreshCw className={`h-3.5 w-3.5 ${syncingLive ? "animate-spin" : ""}`} />
+            {syncingLive ? "Researching Live Web..." : "Sync Live Questions"}
           </button>
           <button
             type="button"
-            onClick={() => {
-              setView("repeated");
-              setPage(1);
-            }}
-            className={`px-3 h-8 rounded-full text-xs font-bold inline-flex items-center gap-1 ${
-              view === "repeated" ? "bg-orange-600 text-white" : ""
-            }`}
+            onClick={() => setConfirmResetOpen(true)}
+            className="min-h-[44px] px-3.5 rounded-full border border-slate-200 dark:border-slate-700 text-xs font-bold inline-flex items-center gap-1.5"
           >
-            <Flame className="h-3.5 w-3.5" /> Repeated
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setView("updated");
-              setPage(1);
-            }}
-            className={`px-3 h-8 rounded-full text-xs font-bold inline-flex items-center gap-1 ${
-              view === "updated" ? "bg-emerald-600 text-white" : ""
-            }`}
-          >
-            <Sparkles className="h-3.5 w-3.5" /> Live New
+            <Trash2 className="h-3.5 w-3.5 text-rose-500" /> Reset progress
           </button>
         </div>
       </div>
+
+      {/* View Filter Switcher & New / Revision Counter */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="rounded-full bg-[#EFEAFE] text-[#5B4CE0] px-3.5 py-1.5 text-xs font-extrabold uppercase">
+            Course: {trackSlug}
+          </span>
+          <span className="rounded-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-extrabold">
+            {progressCounts.newCount} new / {progressCounts.revisionCount} revision
+          </span>
+        </div>
+
+        <div className="flex flex-wrap rounded-2xl sm:rounded-full border border-slate-200 dark:border-slate-700 p-1 bg-white dark:bg-slate-900 gap-1">
+          {[
+            { id: "no_repeat" as const, label: "Smart No-Repeat" },
+            { id: "revise_mistakes" as const, label: `Revise Mistakes (${progressCounts.revisionCount})` },
+            { id: "all" as const, label: "All" },
+            { id: "repeated" as const, label: "Repeated" },
+            { id: "updated" as const, label: "Live New" },
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => {
+                setView(tab.id);
+                setPage(1);
+                setSeed(String(Date.now()));
+              }}
+              className={`px-3 min-h-[44px] sm:min-h-0 sm:h-9 rounded-full text-xs font-bold ${
+                view === tab.id ? "bg-[#7C6CF6] text-white" : ""
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {trackSlug === "cma" && (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <select
+            value={stage}
+            onChange={(e) => {
+              setStage(e.target.value as typeof stage);
+              setPaperCode("all");
+              setChapter("all");
+              setPage(1);
+            }}
+            aria-label="Filter Bank by CMA Stage"
+            className="min-h-[44px] rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-xs font-semibold"
+          >
+            <option value="all">All Stages (Syllabus 2022)</option>
+            <option value="foundation">Stage 1: Foundation</option>
+            <option value="intermediate">Stage 2: Intermediate</option>
+            <option value="final">Stage 3: Final</option>
+          </select>
+
+          <select
+            value={paperCode}
+            onChange={(e) => {
+              setPaperCode(e.target.value);
+              setChapter("all");
+              setPage(1);
+            }}
+            aria-label="Filter Bank by CMA Paper"
+            className="min-h-[44px] rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-xs font-semibold"
+          >
+            <option value="all">All Papers ({stagePapers.length})</option>
+            {stagePapers.map((p) => (
+              <option key={p.paperCode} value={p.paperCode}>
+                {p.paperCode}: {p.name}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={chapter}
+            onChange={(e) => {
+              setChapter(e.target.value);
+              setPage(1);
+            }}
+            aria-label="Filter Bank by CMA Chapter"
+            className="min-h-[44px] rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-xs font-semibold"
+          >
+            <option value="all">All Chapters</option>
+            {(selectedPaperObj?.chapters || []).map((c) => (
+              <option key={c.slug} value={c.name}>
+                {c.name} ({c.weightagePct}%)
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
 
       {syncNotice && (
         <div className="rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 px-4 py-2.5 text-xs font-bold text-emerald-800 dark:text-emerald-200">
@@ -452,8 +574,11 @@ function QuestionBankInner() {
                         key={idx}
                         type="button"
                         disabled={attempted}
-                        onClick={() => setChosenOpt((prev) => ({ ...prev, [q.id]: idx }))}
-                        className={`w-full text-left rounded-2xl border-2 px-3.5 py-2.5 text-xs sm:text-sm transition ${
+                        onClick={() => {
+                          setChosenOpt((prev) => ({ ...prev, [q.id]: idx }));
+                          recordAttemptOutcome(q.id, idx === q.correctIndex);
+                        }}
+                        className={`w-full min-h-[44px] text-left rounded-2xl border-2 px-3.5 py-2.5 text-xs sm:text-sm transition ${
                           highlightCorrect
                             ? "border-emerald-500 bg-[#E5F4EC] dark:bg-green-950/40 font-semibold"
                             : highlightWrong
@@ -525,10 +650,10 @@ function QuestionBankInner() {
 
       {/* Report Modal */}
       {reportTargetId && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 overflow-y-auto">
           <form
             onSubmit={submitReport}
-            className="w-full max-w-sm rounded-[26px] bg-white dark:bg-slate-900 p-5 space-y-3 shadow-xl"
+            className="w-full max-w-sm max-h-[88dvh] overflow-y-auto scroll-touch rounded-[26px] bg-white dark:bg-slate-900 p-5 space-y-3 shadow-xl"
           >
             <h2 className="font-bold text-base">Report Question #{reportTargetId}</h2>
             <p className="text-xs text-slate-500">
@@ -537,7 +662,7 @@ function QuestionBankInner() {
             <select
               value={reportReason}
               onChange={(e) => setReportReason(e.target.value as typeof reportReason)}
-              className="w-full h-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm"
+              className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm"
             >
               <option value="wrong_answer">Wrong answer / calculation</option>
               <option value="outdated_rule">Outdated law / tax rate</option>
@@ -555,13 +680,13 @@ function QuestionBankInner() {
               <button
                 type="button"
                 onClick={() => setReportTargetId(null)}
-                className="flex-1 h-10 rounded-full border border-slate-200 text-xs font-bold"
+                className="flex-1 min-h-[44px] rounded-full border border-slate-200 text-xs font-bold"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="flex-1 h-10 rounded-full bg-rose-600 text-white text-xs font-bold"
+                className="flex-1 min-h-[44px] rounded-full bg-rose-600 text-white text-xs font-bold"
               >
                 Submit Report
               </button>
@@ -573,22 +698,76 @@ function QuestionBankInner() {
       <div className="flex items-center justify-between pt-2">
         <button
           type="button"
-          disabled={page <= 1}
-          onClick={() => setPage((p) => Math.max(1, p - 1))}
-          className="h-10 px-4 rounded-full border border-slate-200 dark:border-slate-700 text-xs font-bold disabled:opacity-40"
+          disabled={view === "no_repeat" || view === "revise_mistakes" ? false : page <= 1}
+          onClick={() => {
+            if (view === "no_repeat" || view === "revise_mistakes") {
+              setChosenOpt({});
+              setRevealed({});
+              setSeed(String(Date.now()));
+            } else {
+              setPage((p) => Math.max(1, p - 1));
+            }
+          }}
+          className="min-h-[44px] px-4 rounded-full border border-slate-200 dark:border-slate-700 text-xs font-bold disabled:opacity-40 inline-flex items-center gap-1.5"
         >
-          Previous
+          {view === "no_repeat" || view === "revise_mistakes" ? (
+            <>
+              <RotateCcw className="h-3.5 w-3.5" /> Next Fresh Set
+            </>
+          ) : (
+            "Previous"
+          )}
         </button>
-        <span className="text-xs text-slate-500">Page {page}</span>
+        <span className="text-xs text-slate-500">
+          {view === "no_repeat" || view === "revise_mistakes"
+            ? `${progressCounts.newCount} new • ${progressCounts.revisionCount} to revise`
+            : `Page ${page}`}
+        </span>
         <button
           type="button"
-          disabled={!hasMore}
-          onClick={() => setPage((p) => p + 1)}
-          className="h-10 px-4 rounded-full border border-slate-200 dark:border-slate-700 text-xs font-bold disabled:opacity-40"
+          disabled={!hasMore && view !== "no_repeat" && view !== "revise_mistakes"}
+          onClick={() => {
+            if (view === "no_repeat" || view === "revise_mistakes") {
+              setChosenOpt({});
+              setRevealed({});
+              setSeed(String(Date.now()));
+            } else {
+              setPage((p) => p + 1);
+            }
+          }}
+          className="min-h-[44px] px-4 rounded-full border border-slate-200 dark:border-slate-700 text-xs font-bold disabled:opacity-40"
         >
-          Next
+          {view === "no_repeat" || view === "revise_mistakes" ? "Deal Next 15" : "Next"}
         </button>
       </div>
+
+      {confirmResetOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 overflow-y-auto">
+          <div className="w-full max-w-sm max-h-[88dvh] overflow-y-auto scroll-touch rounded-[26px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4 shadow-2xl">
+            <h2 className="text-base font-extrabold">Reset Question Bank Progress?</h2>
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              This clears your seen and mistake tracking for Question Bank &amp; Chapter practice so every question starts fresh.
+            </p>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmResetOpen(false)}
+                className="flex-1 min-h-[44px] rounded-full border border-slate-200 dark:border-slate-700 text-xs font-bold"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={resetting}
+                onClick={handleResetProgress}
+                className="flex-1 min-h-[44px] rounded-full bg-rose-600 text-white text-xs font-extrabold"
+              >
+                {resetting ? "Resetting..." : "Confirm Reset"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

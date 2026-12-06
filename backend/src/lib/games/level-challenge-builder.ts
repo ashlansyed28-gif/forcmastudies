@@ -1,5 +1,10 @@
 import type { LevelGameMode, LevelConfigJson } from "@/db/schema/levels";
 import { CURATED_QUIZ_DECKS } from "./quiz-bank";
+import {
+  deduplicateQuestionItems,
+  seededFisherYatesShuffle,
+  shuffleOptionsWithCorrectIndex,
+} from "../no-repeat-engine";
 
 export interface QuickQuizChallengeItem {
   itemIndex: number;
@@ -291,14 +296,16 @@ export function buildServerLevelDeck(params: {
   config: LevelConfigJson;
   dbQuestions: RawDbQuestionForLevel[];
   topicId?: number | null;
+  seed?: string | number;
 }): LevelChallengeItem[] {
   const { trackSlug, subjectName, mode, config, dbQuestions, topicId } = params;
+  const seed = params.seed ?? `${trackSlug}:${subjectName}:${Date.now()}`;
   const fallbackPool = CURATED_QUIZ_DECKS.filter((d) => d.track === trackSlug).flatMap(
     (d) => d.questions
   );
 
-  // Merge DB questions for the subject/topic + curated fallback
-  const mergedMcq = [
+  // Merge DB questions (already prioritized by no-repeat engine when provided) + curated fallback
+  const mergedMcq = deduplicateQuestionItems([
     ...dbQuestions.map((q) => ({
       id: q.id,
       topicId: q.topicId,
@@ -310,7 +317,7 @@ export function buildServerLevelDeck(params: {
       explanation: q.explanation,
       sourceUrl: q.sourceUrl,
     })),
-    ...fallbackPool.map((q) => ({
+    ...seededFisherYatesShuffle(fallbackPool, `${seed}:fb`).map((q) => ({
       id: undefined,
       topicId: topicId ?? null,
       topicName: q.topicName,
@@ -321,7 +328,7 @@ export function buildServerLevelDeck(params: {
       explanation: q.explanation,
       sourceUrl: null,
     })),
-  ];
+  ]);
 
   const items: LevelChallengeItem[] = [];
 
@@ -335,9 +342,10 @@ export function buildServerLevelDeck(params: {
         left: `${q.topicName}: ${q.prompt.slice(0, 56)}${q.prompt.length > 56 ? "..." : ""}`,
         right: q.options[q.correctIndex] || "Verified Concept",
       }));
-      const shuffledRights = [...pairs]
-        .map((p) => ({ id: p.id, text: p.right }))
-        .sort(() => Math.random() - 0.5);
+      const shuffledRights = seededFisherYatesShuffle(
+        pairs.map((p) => ({ id: p.id, text: p.right })),
+        `${seed}:match:${i}`
+      );
 
       items.push({
         itemIndex: i,
@@ -358,11 +366,11 @@ export function buildServerLevelDeck(params: {
   }
 
   if (mode === "drag_sort") {
-    const scenarios = getDragSortScenarios(trackSlug);
+    const scenarios = seededFisherYatesShuffle(getDragSortScenarios(trackSlug), `${seed}:ds`);
     const count = Math.min(3, config.questionCount);
     for (let i = 0; i < count; i++) {
       const sc = scenarios[i % scenarios.length];
-      const shuffled = [...sc.correctOrder].sort(() => Math.random() - 0.5);
+      const shuffled = seededFisherYatesShuffle(sc.correctOrder, `${seed}:ds-ord:${i}`);
       items.push({
         itemIndex: i,
         kind: "drag_sort",
@@ -380,7 +388,7 @@ export function buildServerLevelDeck(params: {
   }
 
   if (mode === "number_crunch") {
-    const scenarios = getNumberCrunchScenarios(trackSlug);
+    const scenarios = seededFisherYatesShuffle(getNumberCrunchScenarios(trackSlug), `${seed}:nc`);
     const count = Math.min(config.questionCount, scenarios.length);
     for (let i = 0; i < count; i++) {
       const sc = scenarios[i];
@@ -400,16 +408,21 @@ export function buildServerLevelDeck(params: {
     return items;
   }
 
-  // Default: quick_quiz
-  const count = config.questionCount;
+  // Default: quick_quiz — never repeat a question within the same level session & shuffle options
+  const count = Math.min(config.questionCount, mergedMcq.length);
   for (let i = 0; i < count; i++) {
-    const q = mergedMcq[i % mergedMcq.length];
+    const q = mergedMcq[i];
+    const optPerm = shuffleOptionsWithCorrectIndex(
+      q.options,
+      q.correctIndex,
+      `${seed}:qq:${i}:${q.id ?? i}`
+    );
     items.push({
       itemIndex: i,
       kind: "quick_quiz",
       prompt: q.prompt,
-      options: q.options,
-      correctAnswer: String(q.correctIndex),
+      options: optPerm.options,
+      correctAnswer: String(optPerm.correctIndex),
       hint: q.hint,
       explanation: q.explanation,
       sourceUrl: q.sourceUrl,

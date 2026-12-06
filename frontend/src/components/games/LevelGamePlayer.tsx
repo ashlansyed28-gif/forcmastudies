@@ -420,7 +420,7 @@ export function LevelGamePlayer({
             <h3 className="text-xs font-black uppercase text-slate-500">
               Review Mistakes & Explanations (Wrong ones added to SM-2 Flashcards!)
             </h3>
-            <div className="max-h-56 overflow-y-auto space-y-2 pr-1">
+            <div className="space-y-2">
               {result.reviewItems.map((rev) => (
                 <div
                   key={rev.itemIndex}

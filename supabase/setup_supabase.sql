@@ -1406,3 +1406,33 @@ DO $$ BEGIN
   ALTER TABLE "study_plans" ADD CONSTRAINT "study_plans_track_id_tracks_id_fk" FOREIGN KEY ("track_id") REFERENCES "public"."tracks"("id") ON DELETE cascade ON UPDATE no action;
 EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;
+
+ALTER TABLE "questions"
+  ADD COLUMN IF NOT EXISTS "stage" text,
+  ADD COLUMN IF NOT EXISTS "paper_code" text,
+  ADD COLUMN IF NOT EXISTS "chapter" text,
+  ADD COLUMN IF NOT EXISTS "tags_json" jsonb DEFAULT '[]'::jsonb NOT NULL,
+  ADD COLUMN IF NOT EXISTS "needs_review" boolean DEFAULT false NOT NULL;
+
+ALTER TABLE "attempt_answers"
+  ADD COLUMN IF NOT EXISTS "option_order_json" jsonb;
+
+CREATE TABLE IF NOT EXISTS "question_attempt_history" (
+  "id" serial PRIMARY KEY NOT NULL,
+  "owner_key" text NOT NULL,
+  "user_id" integer REFERENCES "public"."users"("id") ON DELETE cascade,
+  "mode" text NOT NULL,
+  "question_id" integer NOT NULL REFERENCES "public"."questions"("id") ON DELETE cascade,
+  "seen" boolean DEFAULT true NOT NULL,
+  "correct_count" integer DEFAULT 0 NOT NULL,
+  "wrong_count" integer DEFAULT 0 NOT NULL,
+  "attempt_count" integer DEFAULT 0 NOT NULL,
+  "needs_revision" boolean DEFAULT false NOT NULL,
+  "last_result" text DEFAULT 'seen' NOT NULL,
+  "cycle_number" integer DEFAULT 1 NOT NULL,
+  "last_attempted_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS "q_history_owner_mode_q_idx" ON "question_attempt_history" USING btree ("owner_key","mode","question_id");
+
+CREATE INDEX IF NOT EXISTS "q_history_owner_mode_idx" ON "question_attempt_history" USING btree ("owner_key","mode");

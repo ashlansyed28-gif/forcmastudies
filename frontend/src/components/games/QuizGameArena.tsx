@@ -199,6 +199,12 @@ export function QuizGameArena({
   );
   const [subjects, setSubjects] = useState<QuizSubjectTile[]>([]);
   const [decks, setDecks] = useState<QuizDeckSummary[]>([]);
+  const [gameProgress, setGameProgress] = useState<{
+    newCount: number;
+    revisionCount: number;
+    totalUniquePool: number;
+  }>({ newCount: 0, revisionCount: 0, totalUniquePool: 0 });
+  const [confirmResetGame, setConfirmResetGame] = useState(false);
   const [recentScores, setRecentScores] = useState<
     Array<{ id: number; gameSlug: string; score: number; xpEarned: number }>
   >([]);
@@ -254,18 +260,21 @@ export function QuizGameArena({
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const loadHub = useCallback(
-    async (chosenTrack?: "bcom" | "bsc" | "cma") => {
+    async (chosenTrack?: "bcom" | "bsc" | "cma", customSeed?: string) => {
       if (isEmbedded) return;
       setLoading(true);
       try {
-        const qs = chosenTrack ? `?track=${chosenTrack}` : "";
-        const res = await fetch(`/api/games${qs}`);
+        const qp = new URLSearchParams();
+        if (chosenTrack) qp.set("track", chosenTrack);
+        qp.set("seed", customSeed || String(Date.now()));
+        const res = await fetch(`/api/games?${qp.toString()}`);
         if (!res.ok) return;
         const data = await res.json();
         if (data.trackSlug === "bcom" || data.trackSlug === "bsc" || data.trackSlug === "cma") {
           setTrackFilter(data.trackSlug);
         }
         if (data.userProfile) setUserProfile(data.userProfile);
+        if (data.gameProgress) setGameProgress(data.gameProgress);
         setSubjects(data.subjects || []);
         setDecks(data.decks || []);
         setRecentScores(data.scores || []);
@@ -278,6 +287,12 @@ export function QuizGameArena({
     },
     [isEmbedded]
   );
+
+  async function resetGameProgress() {
+    await fetch("/api/question-progress?mode=game", { method: "DELETE" });
+    setConfirmResetGame(false);
+    await loadHub(trackFilter, String(Date.now()));
+  }
 
   useEffect(() => {
     loadHub();
@@ -359,11 +374,19 @@ export function QuizGameArena({
       finalScore: number,
       finalCorrect: number,
       totalQ: number,
-      quizMeta: ActiveQuizSession
+      quizMeta: ActiveQuizSession,
+      finalRows?: AnswerReviewRow[]
     ) => {
       setSubmittingRound(true);
       playFeedbackTone("finish", muted);
       setScreen("result");
+
+      const outcomes = (finalRows || [])
+        .filter((r) => typeof r.question.id === "number" && r.question.id > 0)
+        .map((r) => ({
+          questionId: r.question.id as number,
+          isCorrect: r.status === "correct",
+        }));
 
       try {
         const res = await fetch("/api/games", {
@@ -375,6 +398,7 @@ export function QuizGameArena({
             score: finalScore,
             correctCount: finalCorrect,
             totalQuestions: totalQ,
+            outcomes,
           }),
         });
         const data = await res.json();
@@ -472,7 +496,8 @@ export function QuizGameArena({
         overrideScore,
         overrideCorrect,
         activeQuiz.questions.length,
-        activeQuiz
+        activeQuiz,
+        reviewRows
       );
     }
   }
@@ -603,11 +628,11 @@ export function QuizGameArena({
                 type="button"
                 aria-label={muted ? "Unmute sound effects" : "Mute sound effects"}
                 onClick={() => setMuted((m) => !m)}
-                className="h-9 w-9 rounded-full bg-white/20 text-white inline-flex items-center justify-center hover:bg-white/30"
+                className="h-11 w-11 rounded-full bg-white/20 text-white inline-flex items-center justify-center hover:bg-white/30"
               >
                 {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
               </button>
-              <div className="h-9 rounded-full bg-white px-3 shadow-md inline-flex items-center gap-1.5">
+              <div className="min-h-[44px] rounded-full bg-white px-3 shadow-md inline-flex items-center gap-1.5">
                 <span className="h-6 w-6 rounded-full bg-[#FF6B2C] text-white inline-flex items-center justify-center">
                   <Zap className="h-3.5 w-3.5 fill-white" />
                 </span>
@@ -650,8 +675,21 @@ export function QuizGameArena({
             </div>
           </div>
 
-          {/* Track Picker Strip */}
-          <div className="grid grid-cols-3 gap-1.5 rounded-2xl bg-white/25 p-1 backdrop-blur-sm">
+          {/* Track Picker Strip & No-Repeat Pool Counter */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2 rounded-2xl bg-white/85 px-3 py-2 text-xs">
+              <span className="font-extrabold text-[#5D4CE0]">
+                {gameProgress.newCount} new / {gameProgress.revisionCount} revision
+              </span>
+              <button
+                type="button"
+                onClick={() => setConfirmResetGame(true)}
+                className="min-h-[44px] px-3 rounded-full bg-rose-50 text-rose-700 font-bold hover:bg-rose-100"
+              >
+                Reset progress
+              </button>
+            </div>
+            <div className="grid grid-cols-3 gap-1.5 rounded-2xl bg-white/25 p-1 backdrop-blur-sm">
             {(
               [
                 { id: "bcom", label: "B.Com" },
@@ -667,7 +705,7 @@ export function QuizGameArena({
                   setShowAllSubjects(false);
                   loadHub(t.id);
                 }}
-                className={`h-8 rounded-xl text-xs font-extrabold transition ${
+                className={`min-h-[44px] rounded-xl text-xs font-extrabold transition ${
                   trackFilter === t.id
                     ? "bg-white text-[#5D4CE0] shadow-xs"
                     : "text-white/95 hover:bg-white/15"
@@ -676,6 +714,7 @@ export function QuizGameArena({
                 {t.label}
               </button>
             ))}
+            </div>
           </div>
 
           {/* Quiz Subjects Quick Row ("Quiz" + "View all") */}
@@ -794,7 +833,7 @@ export function QuizGameArena({
                             questions: deck.questions,
                           })
                         }
-                        className="h-9 w-9 rounded-full bg-[#FF6B2C] hover:bg-[#ea581c] active:scale-95 transition text-white inline-flex items-center justify-center shadow-md shadow-orange-500/30"
+                        className="h-11 w-11 rounded-full bg-[#FF6B2C] hover:bg-[#ea581c] active:scale-95 transition text-white inline-flex items-center justify-center shadow-md shadow-orange-500/30 shrink-0"
                       >
                         <Play className="h-4 w-4 fill-white ml-0.5" />
                       </button>
@@ -864,7 +903,7 @@ export function QuizGameArena({
                 type="button"
                 aria-label="Restart 5-question quiz"
                 onClick={() => startQuiz(activeQuiz)}
-                className="h-10 w-10 rounded-full bg-white text-slate-800 inline-flex items-center justify-center shadow-md active:scale-95"
+                className="h-11 w-11 rounded-full bg-white text-slate-800 inline-flex items-center justify-center shadow-md active:scale-95"
               >
                 <RotateCcw className="h-4 w-4" />
               </button>
@@ -873,13 +912,13 @@ export function QuizGameArena({
                 type="button"
                 aria-label="Back to quiz hub"
                 onClick={() => setScreen("hub")}
-                className="h-10 w-10 rounded-full bg-white text-slate-800 inline-flex items-center justify-center shadow-md active:scale-95"
+                className="h-11 w-11 rounded-full bg-white text-slate-800 inline-flex items-center justify-center shadow-md active:scale-95"
               >
                 <ArrowLeft className="h-4 w-4" />
               </button>
             )}
 
-            <div className="text-center">
+            <div className="text-center min-w-0">
               <p className="text-sm font-extrabold text-white">
                 Question {qIndex + 1}/{totalQuestionsInRound}
               </p>
@@ -892,7 +931,7 @@ export function QuizGameArena({
               type="button"
               aria-label="Bookmark question"
               onClick={() => handleToggleBookmark()}
-              className={`h-10 w-10 rounded-full inline-flex items-center justify-center shadow-md active:scale-95 ${
+              className={`h-11 w-11 rounded-full inline-flex items-center justify-center shadow-md active:scale-95 ${
                 currentQuestion.id && bookmarkedIds.has(currentQuestion.id)
                   ? "bg-[#FF6B2C] text-white"
                   : "bg-white text-slate-800"
@@ -1200,7 +1239,7 @@ export function QuizGameArena({
             </button>
 
             {showReviewList && (
-              <div className="w-full space-y-2 text-left max-h-60 overflow-y-auto pr-1">
+              <div className="w-full space-y-2 text-left">
                 {reviewRows.map((row, idx) => (
                   <div
                     key={idx}
@@ -1247,10 +1286,13 @@ export function QuizGameArena({
               {!isEmbedded ? (
                 <button
                   type="button"
-                  onClick={() => setScreen("hub")}
+                  onClick={() => {
+                    setScreen("hub");
+                    loadHub(trackFilter, String(Date.now()));
+                  }}
                   className="w-full h-12 rounded-2xl bg-[#FF6B2C] hover:bg-[#ea581c] active:scale-[0.99] transition text-white text-sm font-extrabold shadow-lg shadow-orange-500/30"
                 >
-                  Explore More
+                  Explore More (Deal Fresh Set)
                 </button>
               ) : (
                 <Link
@@ -1263,9 +1305,35 @@ export function QuizGameArena({
               <button
                 type="button"
                 onClick={() => startQuiz(activeQuiz)}
-                className="w-full h-10 rounded-2xl bg-[#F4F2FF] hover:bg-[#EAE6FE] text-[#5D4CE0] text-xs font-extrabold"
+                className="w-full min-h-[44px] rounded-2xl bg-[#F4F2FF] hover:bg-[#EAE6FE] text-[#5D4CE0] text-xs font-extrabold"
               >
-                Play Again (5 Questions)
+                Play Again ({totalQuestionsInRound} Questions)
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {confirmResetGame && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 overflow-y-auto">
+          <div className="w-full max-w-sm max-h-[88dvh] overflow-y-auto scroll-touch rounded-[26px] bg-white p-5 space-y-4 shadow-2xl text-slate-900">
+            <h2 className="text-base font-extrabold">Reset Game Quiz Progress?</h2>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              This clears your seen and mistake tracking in Game mode so all questions are dealt fresh.
+            </p>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmResetGame(false)}
+                className="flex-1 min-h-[44px] rounded-full border border-slate-200 text-xs font-bold"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={resetGameProgress}
+                className="flex-1 min-h-[44px] rounded-full bg-rose-600 text-white text-xs font-extrabold"
+              >
+                Confirm Reset
               </button>
             </div>
           </div>

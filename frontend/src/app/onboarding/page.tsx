@@ -128,7 +128,7 @@ export default function OnboardingPage() {
   }
 
   return (
-    <div className="min-h-screen bg-[#F6F6FA] dark:bg-slate-950 px-4 py-6 sm:py-10 flex items-center justify-center">
+    <div className="min-h-[100dvh] bg-[#F6F6FA] dark:bg-slate-950 px-4 py-6 pb-[calc(2rem+env(safe-area-inset-bottom))] sm:py-10 flex items-start sm:items-center justify-center">
       <div className="w-full max-w-3xl space-y-6">
         {/* Step Indicator */}
         <div className="flex items-center justify-between text-xs font-extrabold text-slate-500 px-1">

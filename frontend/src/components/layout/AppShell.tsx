@@ -182,17 +182,19 @@ function AppShellInner({
   return (
     <div
       data-track={effectiveTrack}
-      className={`min-h-screen flex flex-col overflow-x-hidden bg-[#F6F6FA] dark:bg-slate-950 ${
-        fullScreenMode ? "pb-8" : "pb-24 md:pb-10"
+      className={`min-h-[100dvh] flex flex-col overflow-x-clip bg-[#F6F6FA] dark:bg-slate-950 ${
+        fullScreenMode
+          ? "pb-[calc(2rem+env(safe-area-inset-bottom))]"
+          : "pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:pb-10"
       }`}
     >
       {/* Floating Restore Button when Dashboard / Chrome is closed (Full-Screen Mode) */}
       {fullScreenMode && (
-        <div className="fixed top-3 right-3 z-50 flex items-center gap-2">
+        <div className="fixed top-[max(0.75rem,env(safe-area-inset-top))] right-3 z-50 flex flex-wrap justify-end items-center gap-2 max-w-[calc(100vw-1.5rem)]">
           {user && focusTimer.status !== "idle" && pathname !== "/focus" && (
             <Link
               href="/focus"
-              className="h-9 px-3 rounded-full bg-emerald-600 text-white text-xs font-extrabold tabular-nums inline-flex items-center gap-1.5 shadow-lg"
+              className="min-h-[44px] px-3.5 rounded-full bg-emerald-600 text-white text-xs font-extrabold tabular-nums inline-flex items-center gap-1.5 shadow-lg"
             >
               <Timer className="h-3.5 w-3.5" />
               <span>{formatFocusMMSS(focusTimer.secondsLeft)}</span>
@@ -200,7 +202,7 @@ function AppShellInner({
           )}
           <Link
             href="/ai-coach"
-            className="h-9 px-3 rounded-full bg-gradient-to-r from-[#5B4CE0] to-[#7C6CF6] text-white text-xs font-extrabold inline-flex items-center gap-1 shadow-lg"
+            className="min-h-[44px] px-3.5 rounded-full bg-gradient-to-r from-[#5B4CE0] to-[#7C6CF6] text-white text-xs font-extrabold inline-flex items-center gap-1 shadow-lg"
           >
             <Sparkles className="h-3.5 w-3.5" />
             <span>AI Coach</span>
@@ -209,7 +211,7 @@ function AppShellInner({
             type="button"
             onClick={() => toggleFullScreen(false)}
             aria-label="Open Dashboard & Menu"
-            className="h-9 px-3.5 rounded-full bg-[#1C1C22]/90 backdrop-blur text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-lg border border-white/15"
+            className="min-h-[44px] px-3.5 rounded-full bg-[#1C1C22]/90 backdrop-blur text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-lg border border-white/15"
           >
             <Minimize2 className="h-3.5 w-3.5" />
             <span>Open Dashboard</span>
@@ -219,8 +221,8 @@ function AppShellInner({
 
       {/* Top Minimal Header (hidden in fullScreenMode) */}
       {!fullScreenMode && (
-        <header className="sticky top-0 z-30 bg-[#F6F6FA]/95 dark:bg-slate-950/95 backdrop-blur border-b border-slate-200/50 dark:border-slate-800/60">
-          <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-2 px-3 sm:px-4">
+        <header className="sticky top-0 z-30 pt-[env(safe-area-inset-top)] bg-[#F6F6FA]/95 dark:bg-slate-950/95 backdrop-blur border-b border-slate-200/50 dark:border-slate-800/60">
+          <div className="mx-auto flex min-h-14 py-1 max-w-6xl items-center justify-between gap-2 px-3 sm:px-4">
             <div className="flex items-center gap-2 min-w-0">
               {user && sidebarClosed && (
                 <button
@@ -254,7 +256,7 @@ function AppShellInner({
                 <Link
                   href="/focus"
                   title="Background Focus Timer active"
-                  className={`h-9 px-2.5 rounded-full text-xs font-extrabold tabular-nums inline-flex items-center gap-1 shadow-xs ${
+                  className={`min-h-[44px] px-3 rounded-full text-xs font-extrabold tabular-nums inline-flex items-center gap-1 shadow-xs ${
                     focusTimer.status === "running"
                       ? "bg-emerald-600 text-white animate-pulse"
                       : "bg-amber-100 text-amber-900 border border-amber-300"
@@ -268,7 +270,7 @@ function AppShellInner({
               {user && (
                 <Link
                   href="/ai-coach"
-                  className="h-9 px-2.5 sm:px-3 rounded-full bg-gradient-to-r from-[#5B4CE0] to-[#7C6CF6] text-white text-[11px] sm:text-xs font-extrabold inline-flex items-center gap-1 shadow-sm hover:opacity-95"
+                  className="min-h-[44px] px-3 rounded-full bg-gradient-to-r from-[#5B4CE0] to-[#7C6CF6] text-white text-[11px] sm:text-xs font-extrabold inline-flex items-center gap-1 shadow-sm hover:opacity-95"
                 >
                   <Sparkles className="h-3.5 w-3.5 shrink-0" />
                   <span>AI Coach</span>
@@ -279,7 +281,7 @@ function AppShellInner({
                 type="button"
                 onClick={() => setSearchOpen(true)}
                 aria-label={`Search ${trackLabel}`}
-                className="inline-flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full bg-white dark:bg-slate-900 border border-slate-200/70 dark:border-slate-800 shadow-xs"
+                className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-white dark:bg-slate-900 border border-slate-200/70 dark:border-slate-800 shadow-xs"
               >
                 <Search className="h-4 w-4" />
               </button>
@@ -287,7 +289,7 @@ function AppShellInner({
               <Link
                 href="/tasks?view=reminders"
                 aria-label="Exam Alerts & Reminders"
-                className="relative inline-flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full bg-white dark:bg-slate-900 border border-slate-200/70 dark:border-slate-800 shadow-xs"
+                className="relative inline-flex h-11 w-11 items-center justify-center rounded-full bg-white dark:bg-slate-900 border border-slate-200/70 dark:border-slate-800 shadow-xs"
               >
                 <Bell className="h-4 w-4" />
                 {unreadNotifications > 0 && (
@@ -302,7 +304,7 @@ function AppShellInner({
                 onClick={() => toggleFullScreen(true)}
                 aria-label="Close Dashboard / Full Screen"
                 title="Close Dashboard (Full-Screen Focus)"
-                className="inline-flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full bg-white dark:bg-slate-900 border border-slate-200/70 dark:border-slate-800 shadow-xs"
+                className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-white dark:bg-slate-900 border border-slate-200/70 dark:border-slate-800 shadow-xs"
               >
                 <Maximize2 className="h-4 w-4 text-slate-700 dark:text-slate-200" />
               </button>
@@ -311,7 +313,7 @@ function AppShellInner({
                 type="button"
                 onClick={() => setTheme(resolvedDark ? "light" : "dark")}
                 aria-label="Toggle dark mode"
-                className="inline-flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full bg-white dark:bg-slate-900 border border-slate-200/70 dark:border-slate-800 shadow-xs"
+                className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-white dark:bg-slate-900 border border-slate-200/70 dark:border-slate-800 shadow-xs"
               >
                 {resolvedDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
               </button>
@@ -333,7 +335,7 @@ function AppShellInner({
       {/* Main Content Container */}
       <div
         className={`mx-auto flex w-full flex-1 gap-5 px-3 sm:px-4 ${
-          fullScreenMode ? "max-w-4xl pt-12 pb-6" : "max-w-6xl pt-3 pb-6"
+          fullScreenMode ? "max-w-4xl pt-16 pb-6" : "max-w-6xl pt-3 pb-6"
         }`}
       >
         {user && !fullScreenMode && !sidebarClosed && (
@@ -404,8 +406,8 @@ function AppShellInner({
 
       {/* Course-Scoped Global Search Modal */}
       {searchOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-start justify-center p-4 pt-16">
-          <div className="w-full max-w-lg rounded-[28px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 shadow-2xl space-y-3">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-start justify-center p-4 pt-12 overflow-y-auto">
+          <div className="w-full max-w-lg max-h-[88dvh] overflow-y-auto scroll-touch rounded-[28px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 shadow-2xl space-y-3">
             <div className="flex items-center gap-2">
               <Search className="h-4 w-4 text-slate-400 shrink-0" />
               <input
@@ -414,12 +416,13 @@ function AppShellInner({
                 placeholder={`Search ${trackLabel} subjects, topics, questions, notes...`}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="flex-1 bg-transparent text-sm font-semibold outline-none"
+                className="flex-1 min-h-[44px] bg-transparent text-sm font-semibold outline-none"
               />
               <button
                 type="button"
                 onClick={() => setSearchOpen(false)}
-                className="h-8 w-8 rounded-full bg-slate-100 dark:bg-slate-800 inline-flex items-center justify-center"
+                aria-label="Close search"
+                className="h-11 w-11 rounded-full bg-slate-100 dark:bg-slate-800 inline-flex items-center justify-center shrink-0"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -482,8 +485,8 @@ function AppShellInner({
 
       {/* Mobile More Drawer */}
       {user && mobileMenuOpen && (
-        <div className="fixed inset-0 z-50 bg-black/50 md:hidden flex items-end justify-center">
-          <div className="w-full max-w-md rounded-t-[28px] bg-white dark:bg-slate-900 p-5 max-h-[82vh] overflow-y-auto shadow-2xl space-y-3">
+        <div className="fixed inset-0 z-50 bg-black/50 md:hidden flex items-end justify-center overflow-y-auto">
+          <div className="w-full max-w-md rounded-t-[28px] bg-white dark:bg-slate-900 p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] max-h-[85dvh] overflow-y-auto scroll-touch shadow-2xl space-y-3">
             <div className="flex items-center justify-between">
               <div>
                 <p className="font-extrabold text-base">All {trackLabel} Tools</p>
@@ -495,7 +498,7 @@ function AppShellInner({
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
                 aria-label="Close menu"
-                className="h-10 w-10 inline-flex items-center justify-center rounded-full bg-slate-100 dark:bg-slate-800"
+                className="h-11 w-11 inline-flex items-center justify-center rounded-full bg-slate-100 dark:bg-slate-800 shrink-0"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -507,7 +510,7 @@ function AppShellInner({
                 setMobileMenuOpen(false);
                 toggleFullScreen(true);
               }}
-              className="w-full h-10 rounded-2xl bg-[#1C1C22] text-white text-xs font-extrabold inline-flex items-center justify-center gap-2"
+              className="w-full min-h-[44px] rounded-2xl bg-[#1C1C22] text-white text-xs font-extrabold inline-flex items-center justify-center gap-2"
             >
               <Maximize2 className="h-3.5 w-3.5" /> Close Dashboard (Full-Screen Mode)
             </button>
@@ -558,9 +561,9 @@ function AppShellInner({
       {user && !fullScreenMode && (
         <nav
           aria-label="Mobile floating navigation"
-          className="fixed bottom-3 left-1/2 -translate-x-1/2 z-40 md:hidden max-w-[calc(100vw-20px)]"
+          className="fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-40 md:hidden max-w-[calc(100vw-16px)]"
         >
-          <div className="flex items-center gap-1.5 rounded-full bg-[#1C1C22] p-1.5 shadow-xl border border-white/10">
+          <div className="flex items-center gap-1 rounded-full bg-[#1C1C22] p-1.5 shadow-xl border border-white/10">
             {[
               { href: "/dashboard", label: "Home", icon: Home },
               { href: "/courses", label: "Courses", icon: Target },
@@ -572,7 +575,7 @@ function AppShellInner({
                   key={tab.href}
                   href={tab.href}
                   aria-label={tab.label}
-                  className={`h-10 w-10 rounded-full flex items-center justify-center transition-all shrink-0 ${
+                  className={`h-11 w-11 rounded-full flex items-center justify-center transition-all shrink-0 ${
                     active
                       ? "bg-[#7C6CF6] text-white shadow-md"
                       : "text-slate-300 hover:text-white"
@@ -587,7 +590,7 @@ function AppShellInner({
             <Link
               href="/ai-coach"
               aria-label="AI Doubt Coach"
-              className={`h-10 px-3 rounded-full flex items-center gap-1 text-xs font-extrabold transition-all shrink-0 ${
+              className={`h-11 px-3.5 rounded-full flex items-center gap-1 text-xs font-extrabold transition-all shrink-0 ${
                 pathname === "/ai-coach"
                   ? "bg-white text-[#5B4CE0] shadow-md"
                   : "bg-gradient-to-r from-[#6D5DF6] to-[#FF6B2C] text-white shadow-md"
@@ -600,7 +603,7 @@ function AppShellInner({
             <Link
               href="/bookmarks"
               aria-label="Saved Questions"
-              className={`h-10 w-10 rounded-full flex items-center justify-center transition-all shrink-0 ${
+              className={`h-11 w-11 rounded-full flex items-center justify-center transition-all shrink-0 ${
                 pathname === "/bookmarks"
                   ? "bg-[#7C6CF6] text-white shadow-md"
                   : "text-slate-300 hover:text-white"
@@ -613,7 +616,7 @@ function AppShellInner({
               type="button"
               aria-label="More & Profile"
               onClick={() => setMobileMenuOpen(true)}
-              className={`h-10 w-10 rounded-full flex items-center justify-center transition-all shrink-0 ${
+              className={`h-11 w-11 rounded-full flex items-center justify-center transition-all shrink-0 ${
                 mobileMenuOpen || pathname === "/profile"
                   ? "bg-[#7C6CF6] text-white"
                   : "text-slate-300 hover:text-white"

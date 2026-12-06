@@ -42,11 +42,15 @@ export const onboardingSchema = z.object({
 
 export const startTestSchema = z.object({
   trackSlug: z.enum(["bcom", "bsc", "cma"]).optional(),
+  stage: z.enum(["foundation", "intermediate", "final"]).optional(),
+  paperCode: z.string().trim().max(16).optional(),
+  chapter: z.string().trim().max(160).optional(),
+  mode: z.enum(["mock", "chapter", "revise_mistakes"]).optional(),
   subjectId: z.coerce.number().int().positive().optional(),
   topicId: z.coerce.number().int().positive().optional(),
   difficulty: z.enum(["all", "easy", "medium", "hard"]).optional(),
-  questionCount: z.coerce.number().int().min(3).max(50).default(10),
-  durationMinutes: z.coerce.number().int().min(2).max(120).default(15),
+  questionCount: z.coerce.number().int().min(3).max(100).default(10),
+  durationMinutes: z.coerce.number().int().min(2).max(180).default(15),
   perSectionSeconds: z.coerce.number().int().min(0).max(3600).optional(),
   isGuestSample: z.boolean().optional(),
   title: z.string().trim().max(120).optional(),

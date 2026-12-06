@@ -21,6 +21,7 @@ import { CMA_LESSONS, CMA_QUESTIONS, CMA_ROADMAP, CMA_SUBJECTS } from "./seed-da
 import { seedPhase3And4 } from "./seed-phase3-4";
 import { seedAllCourseSubjects } from "./seed-all-subjects";
 import { seedAllTrickLessons } from "./seed-tricks-lessons";
+import { seedCma2022Papers } from "./cma-2022/seed-cma-papers";
 import { seedLiveEngineDefaults } from "../lib/live-engine/pipeline";
 import { generateShortCode, hashPassword } from "../lib/auth/crypto";
 
@@ -355,6 +356,7 @@ export async function runSeed() {
   await seedBadges();
   await seedAccounts(bcom.id);
   await seedPhase3And4();
+  await seedCma2022Papers();
   await seedAllCourseSubjects();
   await seedAllTrickLessons();
   await seedLiveEngineDefaults();

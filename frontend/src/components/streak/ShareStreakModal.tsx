@@ -92,15 +92,15 @@ export function ShareStreakModal({
     : "#";
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-      <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 shadow-xl max-h-[90vh] overflow-y-auto">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 overflow-y-auto">
+      <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 shadow-xl max-h-[90dvh] overflow-y-auto scroll-touch">
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-lg font-bold">Share Your Study Streak</h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close share modal"
-            className="h-9 w-9 inline-flex items-center justify-center rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="h-11 w-11 inline-flex items-center justify-center rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
           >
             <X className="h-5 w-5" />
           </button>

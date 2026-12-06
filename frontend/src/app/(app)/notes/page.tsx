@@ -452,8 +452,8 @@ function NotesInner() {
       )}
 
       {activeNote && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-2xl w-full max-h-[85vh] overflow-y-auto p-6 space-y-4 shadow-2xl">
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-2xl w-full max-h-[88dvh] overflow-y-auto scroll-touch p-6 space-y-4 shadow-2xl">
             <div className="flex justify-between items-start gap-4">
               <div>
                 <p className="text-xs font-bold text-blue-600">{activeNote.subjectName}</p>
@@ -462,7 +462,8 @@ function NotesInner() {
               <button
                 type="button"
                 onClick={() => setActiveNote(null)}
-                className="h-8 w-8 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center justify-center"
+                aria-label="Close note"
+                className="h-11 w-11 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center justify-center shrink-0"
               >
                 <X className="h-4 w-4" />
               </button>

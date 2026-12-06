@@ -12,6 +12,8 @@ import {
 import { initialRetryEntry } from "./spaced-repetition";
 import { applyQualifyingActionForStreak, awardXp, logStudentActivity } from "./activity-logger";
 import { generateAndSaveStudyPlan } from "./study-plan-engine";
+import { applyOptionOrder } from "./no-repeat-engine";
+import { recordQuestionOutcomes } from "./question-history";
 
 export async function finalizeTestAttempt(
   attemptId: number,
@@ -30,6 +32,7 @@ export async function finalizeTestAttempt(
   const answers = await db
     .select({
       answer: attemptAnswers,
+      optionsJson: questions.optionsJson,
       correctIndex: questions.correctIndex,
     })
     .from(attemptAnswers)
@@ -39,11 +42,18 @@ export async function finalizeTestAttempt(
   let correctCount = 0;
   const now = new Date();
   const retryDefaults = initialRetryEntry(now);
+  const outcomes: Array<{ questionId: number; isCorrect: boolean }> = [];
 
   for (const row of answers) {
+    const displayed = applyOptionOrder(
+      row.optionsJson,
+      row.correctIndex,
+      row.answer.optionOrderJson
+    );
     const isCorrect =
-      row.answer.chosenIndex !== null && row.answer.chosenIndex === row.correctIndex;
+      row.answer.chosenIndex !== null && row.answer.chosenIndex === displayed.correctIndex;
     if (isCorrect) correctCount += 1;
+    outcomes.push({ questionId: row.answer.questionId, isCorrect });
 
     await db
       .update(attemptAnswers)
@@ -85,6 +95,15 @@ export async function finalizeTestAttempt(
       }
     }
   }
+
+  const historyMode =
+    attempt.configSnapshotJson?.mode === "chapter" ? "chapter" : "mock";
+  await recordQuestionOutcomes({
+    userId: attempt.userId ?? null,
+    guestToken: attempt.guestToken ?? null,
+    mode: historyMode,
+    outcomes,
+  }).catch(() => {});
 
   const total = attempt.totalQuestions || answers.length || 1;
   const accuracy = Math.round((correctCount / total) * 1000) / 10;
@@ -185,19 +204,26 @@ export async function getAttemptResultDetails(attemptId: number, userId: number 
       ...t,
       accuracy: Math.round((t.correct / t.total) * 100),
     })),
-    items: rows.map((r) => ({
-      questionId: r.question.id,
-      text: r.question.text,
-      options: r.question.optionsJson,
-      correctIndex: r.question.correctIndex,
-      explanation: r.question.explanation,
-      difficulty: r.question.difficulty,
-      subjectName: r.subjectName,
-      topicName: r.topicName,
-      chosenIndex: r.answer.chosenIndex,
-      isCorrect: r.answer.isCorrect,
-      timeTakenSec: r.answer.timeTakenSec,
-      isBookmarked: bookmarkedIds.has(r.question.id),
-    })),
+    items: rows.map((r) => {
+      const displayed = applyOptionOrder(
+        r.question.optionsJson,
+        r.question.correctIndex,
+        r.answer.optionOrderJson
+      );
+      return {
+        questionId: r.question.id,
+        text: r.question.text,
+        options: displayed.options,
+        correctIndex: displayed.correctIndex,
+        explanation: r.question.explanation,
+        difficulty: r.question.difficulty,
+        subjectName: r.subjectName,
+        topicName: r.topicName,
+        chosenIndex: r.answer.chosenIndex,
+        isCorrect: r.answer.isCorrect,
+        timeTakenSec: r.answer.timeTakenSec,
+        isBookmarked: bookmarkedIds.has(r.question.id),
+      };
+    }),
   };
 }

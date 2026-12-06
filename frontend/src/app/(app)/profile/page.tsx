@@ -251,8 +251,8 @@ export default function ProfilePage() {
 
       {/* Confirmation Modal for Switching Course */}
       {pendingSwitchTarget && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-md rounded-[26px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 shadow-2xl space-y-4">
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+          <div className="w-full max-w-md max-h-[88dvh] overflow-y-auto scroll-touch rounded-[26px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 shadow-2xl space-y-4">
             <h3 className="text-lg font-extrabold">
               Switch to {pendingSwitchTarget.name}?
             </h3>

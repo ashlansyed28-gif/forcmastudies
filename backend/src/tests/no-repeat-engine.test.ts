@@ -1,0 +1,244 @@
+import { describe, expect, it } from "vitest";
+import {
+  applyOptionOrder,
+  computePoolProgressCounts,
+  deduplicateQuestionItems,
+  selectQuestionsWithHistory,
+  type QuestionAttemptState,
+} from "../lib/no-repeat-engine";
+import { CMA_SYLLABUS_2022, getCmaPapersByStage } from "../lib/cma-syllabus-2022";
+import { PAPER_1_QUESTIONS } from "../db/cma-2022/paper-01";
+
+function makePool(n: number) {
+  return Array.from({ length: n }, (_, i) => ({
+    id: i + 1,
+    text: `CMA Syllabus 2022 Sample Question #${i + 1}`,
+    optionsJson: [
+      `Option A for Q${i + 1}`,
+      `Option B for Q${i + 1}`,
+      `Option C for Q${i + 1}`,
+      `Option D for Q${i + 1}`,
+    ],
+    correctIndex: i % 4,
+  }));
+}
+
+describe("No-Repeat Question Engine", () => {
+  it("removes exact and near-duplicate questions while never repeating within one session", () => {
+    const base = makePool(20);
+    const poolWithDupes = [
+      ...base,
+      { ...base[0], id: 901, text: "[P1] cma syllabus 2022 sample question 1!!" },
+      { ...base[1], id: 902 },
+    ];
+
+    const deduped = deduplicateQuestionItems(poolWithDupes);
+    expect(deduped).toHaveLength(20);
+
+    const res = selectQuestionsWithHistory({
+      pool: poolWithDupes,
+      historyByQuestionId: new Map(),
+      count: 15,
+      mode: "mock",
+      seed: 101,
+    });
+    expect(res.selected).toHaveLength(15);
+    expect(new Set(res.selectedIds).size).toBe(15);
+  });
+
+  it("prioritizes unseen questions without repeating across sessions until pool exhaustion", () => {
+    const pool = makePool(12);
+    const history = new Map<number, QuestionAttemptState>();
+
+    // Run 1: deals 6 unseen
+    const r1 = selectQuestionsWithHistory({
+      pool,
+      historyByQuestionId: history,
+      count: 6,
+      mode: "mock",
+      seed: 1,
+    });
+    expect(r1.selected).toHaveLength(6);
+    expect(r1.newCountInPool).toBe(12);
+    expect(r1.cycleResetTriggered).toBe(false);
+
+    for (const id of r1.selectedIds) {
+      history.set(id, {
+        seen: true,
+        correct: 1,
+        wrong: 0,
+        attemptCount: 1,
+        lastAttemptedAt: new Date(),
+        needsRevision: false,
+      });
+    }
+
+    // Run 2: deals remaining 6 unseen, zero overlap with Run 1
+    const r2 = selectQuestionsWithHistory({
+      pool,
+      historyByQuestionId: history,
+      count: 6,
+      mode: "mock",
+      seed: 2,
+    });
+    expect(r2.selected).toHaveLength(6);
+    expect(r2.newCountInPool).toBe(6);
+    expect(r2.cycleResetTriggered).toBe(false);
+    const overlap = r2.selectedIds.filter((id) => r1.selectedIds.includes(id));
+    expect(overlap).toHaveLength(0);
+  });
+
+  it("resurfaces previously mistaken questions (~20-30%) and supports revise_mistakes mode", () => {
+    const pool = makePool(30);
+    const history = new Map<number, QuestionAttemptState>();
+
+    // Mark IDs 1..5 as mistaken, 6..10 as answered correctly
+    for (let id = 1; id <= 5; id++) {
+      history.set(id, {
+        seen: true,
+        correct: 0,
+        wrong: 1,
+        attemptCount: 1,
+        lastAttemptedAt: new Date(),
+        needsRevision: true,
+      });
+    }
+    for (let id = 6; id <= 10; id++) {
+      history.set(id, {
+        seen: true,
+        correct: 1,
+        wrong: 0,
+        attemptCount: 1,
+        lastAttemptedAt: new Date(),
+        needsRevision: false,
+      });
+    }
+
+    const counts = computePoolProgressCounts(pool, history);
+    expect(counts.newCount).toBe(20);
+    expect(counts.revisionCount).toBe(5);
+
+    // Mixed run of 20 Qs: ~25% (5 Qs) from mistakes + 15 from unseen (11..30)
+    const mixed = selectQuestionsWithHistory({
+      pool,
+      historyByQuestionId: history,
+      count: 20,
+      mode: "mock",
+      seed: 55,
+    });
+    const mistakeHits = mixed.selectedIds.filter((id) => id >= 1 && id <= 5);
+    const unseenHits = mixed.selectedIds.filter((id) => id >= 11 && id <= 30);
+    expect(mistakeHits.length).toBeGreaterThanOrEqual(4);
+    expect(mistakeHits.length).toBeLessThanOrEqual(6);
+    expect(unseenHits.length).toBe(20 - mistakeHits.length);
+
+    // Revise mistakes mode: strictly returns mistaken questions
+    const revise = selectQuestionsWithHistory({
+      pool,
+      historyByQuestionId: history,
+      count: 10,
+      mode: "revise_mistakes",
+      seed: 77,
+    });
+    expect(revise.selected).toHaveLength(5);
+    expect(revise.selectedIds.every((id) => id >= 1 && id <= 5)).toBe(true);
+  });
+
+  it("triggers cycle reset only after unseen pool is exhausted while preserving mistake priority", () => {
+    const pool = makePool(8);
+    const history = new Map<number, QuestionAttemptState>();
+    for (const q of pool) {
+      history.set(q.id, {
+        seen: true,
+        correct: q.id <= 6 ? 1 : 0,
+        wrong: q.id > 6 ? 1 : 0,
+        attemptCount: 1,
+        lastAttemptedAt: new Date(),
+        needsRevision: q.id > 6,
+      });
+    }
+
+    const res = selectQuestionsWithHistory({
+      pool,
+      historyByQuestionId: history,
+      count: 6,
+      mode: "bank",
+      seed: 999,
+    });
+    expect(res.cycleResetTriggered).toBe(true);
+    expect(res.cycleResetIds).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(res.selected).toHaveLength(6);
+    // Mistaken items (7, 8) should still be prioritized in the reset batch
+    expect(res.selectedIds.some((id) => id === 7 || id === 8)).toBe(true);
+  });
+
+  it("shuffles question sequence by attemptId and shuffles options preserving exact answer mapping", () => {
+    const pool = makePool(15);
+    const runA = selectQuestionsWithHistory({
+      pool,
+      historyByQuestionId: new Map(),
+      count: 15,
+      mode: "mock",
+      seed: 1001,
+    });
+    const runB = selectQuestionsWithHistory({
+      pool,
+      historyByQuestionId: new Map(),
+      count: 15,
+      mode: "mock",
+      seed: 1002,
+    });
+
+    expect(runA.selectedIds).not.toEqual(runB.selectedIds);
+
+    for (const q of runA.selected) {
+      const perm = runA.optionOrders[q.id];
+      const origCorrectText = q.optionsJson[q.correctIndex];
+      expect(perm.options[perm.correctIndex]).toBe(origCorrectText);
+
+      const reApplied = applyOptionOrder(q.optionsJson, q.correctIndex, perm.order);
+      expect(reApplied.options).toEqual(perm.options);
+      expect(reApplied.correctIndex).toBe(perm.correctIndex);
+    }
+  });
+});
+
+describe("CMA Syllabus 2022 Single Config", () => {
+  it("contains Foundation (4), Intermediate (8), and Final (8 + electives 20A/20B/20C) with 100% weightages", () => {
+    expect(getCmaPapersByStage("foundation")).toHaveLength(4);
+    expect(getCmaPapersByStage("intermediate")).toHaveLength(8);
+    expect(getCmaPapersByStage("final")).toHaveLength(10); // Papers 13-19 + 20A, 20B, 20C
+
+    for (const paper of CMA_SYLLABUS_2022) {
+      expect(paper.totalMarks).toBe(100);
+      const totalWeightage = paper.chapters.reduce((s, c) => s + c.weightagePct, 0);
+      expect(totalWeightage).toBe(100);
+    }
+  });
+
+  it("Paper 1 expanded question bank has >= 50 Qs per chapter, >= 100 total, valid schema, and zero duplicates", () => {
+    expect(PAPER_1_QUESTIONS.length).toBeGreaterThanOrEqual(100);
+    const deduped = deduplicateQuestionItems(
+      PAPER_1_QUESTIONS.map((q) => ({ text: q.question }))
+    );
+    expect(deduped).toHaveLength(PAPER_1_QUESTIONS.length);
+
+    const p1 = CMA_SYLLABUS_2022.find((p) => p.paperCode === "P1")!;
+    const byChapter = new Map<string, number>();
+
+    for (const q of PAPER_1_QUESTIONS) {
+      expect(q.paper).toBe("P1");
+      expect(q.stage).toBe("foundation");
+      expect(q.options.length).toBeGreaterThanOrEqual(2);
+      expect(q.correctAnswer).toBeGreaterThanOrEqual(0);
+      expect(q.correctAnswer).toBeLessThan(q.options.length);
+      expect(q.explanation.trim().length).toBeGreaterThan(10);
+      expect(p1.chapters.some((c) => c.name === q.chapter)).toBe(true);
+      byChapter.set(q.chapter, (byChapter.get(q.chapter) ?? 0) + 1);
+    }
+
+    for (const ch of p1.chapters) {
+      expect(byChapter.get(ch.name) ?? 0).toBeGreaterThanOrEqual(50);
+    }
+  });
+});

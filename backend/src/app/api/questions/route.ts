@@ -1,92 +1,132 @@
 import { NextResponse } from "next/server";
-import { and, asc, desc, eq, ilike, or } from "drizzle-orm";
-import { db, questions, subjects, topics, tracks, bookmarks } from "@/db";
-import { getCurrentUser } from "@/lib/auth/session";
+import { and, asc, eq } from "drizzle-orm";
+import { db, questions, subjects, topics, bookmarks } from "@/db";
+import { getCurrentUser, readGuestToken } from "@/lib/auth/session";
 import { resolveStrictCourse } from "@/lib/course-scope";
+import { CMA_SYLLABUS_2022 } from "@/lib/cma-syllabus-2022";
+import {
+  computePoolProgressCounts,
+  deduplicateQuestionItems,
+  selectQuestionsWithHistory,
+} from "@/lib/no-repeat-engine";
+import {
+  loadUserQuestionHistory,
+  markQuestionsDealt,
+  type PersistedAttemptMode,
+} from "@/lib/question-history";
+import { queryFilteredQuestionPool } from "@/lib/question-pool-query";
 
 export async function GET(req: Request) {
   try {
     const user = await getCurrentUser();
+    const guestToken = user ? null : await readGuestToken();
     const url = new URL(req.url);
     const strictCourse = await resolveStrictCourse(user, url.searchParams.get("track"));
     const trackSlug = strictCourse?.trackSlug || "bcom";
-    const subjectId = url.searchParams.get("subjectId");
-    const topicId = url.searchParams.get("topicId");
+
+    const subjectIdParam = url.searchParams.get("subjectId");
+    const topicIdParam = url.searchParams.get("topicId");
+    const stageParam = url.searchParams.get("stage");
+    const paperCodeParam = url.searchParams.get("paperCode");
+    const chapterParam = url.searchParams.get("chapter");
     const difficulty = url.searchParams.get("difficulty");
     const questionType = url.searchParams.get("type");
     const yearTag = url.searchParams.get("year");
-    const qSearch = url.searchParams.get("q")?.trim();
-    const view = url.searchParams.get("view") || "all"; // "all" | "repeated"
+    const qSearch = url.searchParams.get("q")?.trim().toLowerCase();
+    const view = url.searchParams.get("view") || "no_repeat"; // "no_repeat" | "revise_mistakes" | "all" | "repeated" | "updated"
     const page = Math.max(1, Number(url.searchParams.get("page") || 1));
+    const seed = url.searchParams.get("seed") || String(Date.now());
     const limit = 15;
     const offset = (page - 1) * limit;
 
-    const [track] = await db
-      .select()
-      .from(tracks)
-      .where(eq(tracks.slug, trackSlug))
-      .limit(1);
+    const { track, rows: poolRows } = await queryFilteredQuestionPool({
+      trackSlug,
+      stage: stageParam,
+      paperCode: paperCodeParam,
+      chapter: chapterParam,
+      subjectId: subjectIdParam && subjectIdParam !== "all" ? Number(subjectIdParam) : null,
+      topicId: topicIdParam && topicIdParam !== "all" ? Number(topicIdParam) : null,
+      difficulty,
+      questionType,
+    });
 
     if (!track) {
-      return NextResponse.json({ questions: [], subjects: [], topics: [], topicHeatmap: [] });
+      return NextResponse.json({
+        questions: [],
+        subjects: [],
+        topics: [],
+        topicHeatmap: [],
+        progress: { totalUniquePool: 0, newCount: 0, revisionCount: 0, masteredCount: 0 },
+        syllabus: [],
+      });
     }
 
-    const conditions = [
-      eq(questions.trackId, track.id),
-      eq(questions.isActive, true),
-      eq(questions.isOutdated, false),
-    ];
-    if (subjectId && subjectId !== "all") conditions.push(eq(questions.subjectId, Number(subjectId)));
-    if (topicId && topicId !== "all") conditions.push(eq(questions.topicId, Number(topicId)));
-    if (difficulty && difficulty !== "all") conditions.push(eq(questions.difficulty, difficulty));
-    if (questionType && questionType !== "all") conditions.push(eq(questions.questionType, questionType));
-    if (yearTag && yearTag !== "all") conditions.push(eq(questions.yearTag, yearTag));
+    let filtered = deduplicateQuestionItems(poolRows);
+    if (yearTag && yearTag !== "all") {
+      filtered = filtered.filter((r) => r.yearTag === yearTag);
+    }
     if (qSearch) {
-      conditions.push(or(ilike(questions.text, `%${qSearch}%`), ilike(questions.explanation, `%${qSearch}%`))!);
+      filtered = filtered.filter(
+        (r) =>
+          r.text.toLowerCase().includes(qSearch) ||
+          r.explanation.toLowerCase().includes(qSearch) ||
+          r.topicName.toLowerCase().includes(qSearch)
+      );
     }
-
     if (view === "updated") {
-      conditions.push(eq(questions.isNewThisWeek, true));
+      filtered = filtered.filter((r) => r.isNewThisWeek);
     }
 
-    const orderBy =
-      view === "repeated"
-        ? [desc(questions.frequencyCount), desc(questions.id)]
-        : view === "updated"
-          ? [desc(questions.updatedAt), desc(questions.id)]
-          : [asc(questions.id)];
+    const historyMode: PersistedAttemptMode =
+      chapterParam && chapterParam !== "all" ? "chapter" : "bank";
+    const historyMap = await loadUserQuestionHistory({
+      userId: user?.id ?? null,
+      guestToken,
+      mode: historyMode,
+      questionIds: filtered.map((q) => q.id),
+    });
 
-    const rows = await db
-      .select({
-        id: questions.id,
-        text: questions.text,
-        options: questions.optionsJson,
-        correctIndex: questions.correctIndex,
-        explanation: questions.explanation,
-        difficulty: questions.difficulty,
-        yearTag: questions.yearTag,
-        frequencyCount: questions.frequencyCount,
-        sourceType: questions.sourceType,
-        topperTip: questions.topperTip,
-        sourceUrl: questions.sourceUrl,
-        sourceName: questions.sourceName,
-        asOfDate: questions.asOfDate,
-        effectiveDate: questions.effectiveDate,
-        isNewThisWeek: questions.isNewThisWeek,
-        reportCount: questions.reportCount,
-        updatedAt: questions.updatedAt,
-        subjectId: questions.subjectId,
-        subjectName: subjects.name,
-        topicId: questions.topicId,
-        topicName: topics.name,
-      })
-      .from(questions)
-      .innerJoin(subjects, eq(questions.subjectId, subjects.id))
-      .innerJoin(topics, eq(questions.topicId, topics.id))
-      .where(and(...conditions))
-      .orderBy(...orderBy)
-      .limit(limit)
-      .offset(offset);
+    const progress = computePoolProgressCounts(filtered, historyMap);
+
+    let resultRows: typeof filtered = [];
+    let cycleResetTriggered = false;
+    let optionOrders: Record<number, { options: string[]; correctIndex: number }> = {};
+
+    if (view === "no_repeat" || view === "revise_mistakes") {
+      const selection = selectQuestionsWithHistory({
+        pool: filtered,
+        historyByQuestionId: historyMap,
+        count: limit,
+        mode: view === "revise_mistakes" ? "revise_mistakes" : historyMode,
+        seed,
+      });
+      resultRows = selection.selected;
+      cycleResetTriggered = selection.cycleResetTriggered;
+      optionOrders = selection.optionOrders;
+
+      if (resultRows.length > 0 && view === "no_repeat") {
+        await markQuestionsDealt({
+          userId: user?.id ?? null,
+          guestToken,
+          mode: historyMode,
+          pickedQuestionIds: resultRows.map((r) => r.id),
+          cycleResetIds: selection.cycleResetIds,
+        });
+      }
+    } else {
+      const sorted = [...filtered];
+      if (view === "repeated") {
+        sorted.sort((a, b) => b.frequencyCount - a.frequencyCount || b.id - a.id);
+      } else if (view === "updated") {
+        sorted.sort(
+          (a, b) =>
+            new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime() || b.id - a.id
+        );
+      } else {
+        sorted.sort((a, b) => a.id - b.id);
+      }
+      resultRows = sorted.slice(offset, offset + limit);
+    }
 
     const bookmarkedIds = new Set<number>();
     if (user) {
@@ -152,16 +192,54 @@ export async function GET(req: Request) {
       .orderBy(asc(topics.orderIndex));
 
     return NextResponse.json({
-      questions: rows.map((r) => ({
-        ...r,
-        isBookmarked: bookmarkedIds.has(r.id),
-        highPriority: r.frequencyCount >= 4,
-      })),
+      questions: resultRows.map((r) => {
+        const perm = optionOrders[r.id];
+        const hist = historyMap.get(r.id);
+        return {
+          id: r.id,
+          text: r.text,
+          options: perm ? perm.options : r.optionsJson,
+          correctIndex: perm ? perm.correctIndex : r.correctIndex,
+          explanation: r.explanation,
+          difficulty: r.difficulty,
+          questionType: r.questionType,
+          yearTag: r.yearTag,
+          frequencyCount: r.frequencyCount,
+          sourceType: r.sourceType,
+          topperTip: r.topperTip,
+          sourceUrl: r.sourceUrl,
+          sourceName: r.sourceName,
+          asOfDate: r.asOfDate,
+          effectiveDate: r.effectiveDate,
+          isNewThisWeek: r.isNewThisWeek,
+          reportCount: r.reportCount,
+          updatedAt: r.updatedAt,
+          subjectId: r.subjectId,
+          subjectName: r.subjectName,
+          topicId: r.topicId,
+          topicName: r.topicName,
+          stage: r.stage,
+          paperCode: r.paperCode,
+          chapter: r.chapter,
+          tags: r.tagsJson,
+          needsReview: r.needsReview,
+          isBookmarked: bookmarkedIds.has(r.id),
+          highPriority: r.frequencyCount >= 4,
+          attemptState: hist ?? null,
+        };
+      }),
       topicHeatmap,
       subjects: trackSubjects,
       topics: trackTopics,
+      progress,
+      cycleResetTriggered,
+      historyMode,
+      syllabus: trackSlug === "cma" ? CMA_SYLLABUS_2022 : [],
       page,
-      hasMore: rows.length === limit,
+      hasMore:
+        view === "no_repeat" || view === "revise_mistakes"
+          ? filtered.length > resultRows.length
+          : offset + resultRows.length < filtered.length,
     });
   } catch (err) {
     console.error("Questions GET error:", err);

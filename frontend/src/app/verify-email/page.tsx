@@ -40,7 +40,7 @@ function VerifyEmailInner() {
   }, [token]);
 
   return (
-    <div className="min-h-screen flex items-center justify-center px-4">
+    <div className="min-h-[100dvh] flex items-center justify-center px-4 py-6">
       <div className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 text-center">
         {status === "ok" && <CheckCircle2 className="h-12 w-12 text-green-600 mx-auto mb-3" />}
         {status === "error" && <AlertCircle className="h-12 w-12 text-red-600 mx-auto mb-3" />}

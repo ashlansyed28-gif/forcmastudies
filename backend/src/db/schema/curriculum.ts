@@ -99,6 +99,11 @@ export const questions = pgTable(
     asOfDate: text("as_of_date"),
     effectiveDate: text("effective_date"),
     syllabusVersion: text("syllabus_version").default("2025-26"),
+    stage: text("stage"), // "foundation" | "intermediate" | "final"
+    paperCode: text("paper_code"), // "P1".."P19", "P20A".."P20C"
+    chapter: text("chapter"),
+    tagsJson: jsonb("tags_json").$type<string[]>().notNull().default([]),
+    needsReview: boolean("needs_review").notNull().default(false),
     isOutdated: boolean("is_outdated").notNull().default(false),
     isNewThisWeek: boolean("is_new_this_week").notNull().default(false),
     reportCount: integer("report_count").notNull().default(0),
