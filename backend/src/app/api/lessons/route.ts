@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { asc, eq } from "drizzle-orm";
 import { db, lessons, lessonProgress, subjects, topics, tracks } from "@/db";
+import { ensureTrickLessonsForTrack } from "@/db/seed-tricks-lessons";
 import { AuthError, requireUser } from "@/lib/auth/session";
 import { resolveStrictCourse } from "@/lib/course-scope";
 
@@ -20,6 +21,8 @@ export async function GET(req: Request) {
     if (!track) {
       return NextResponse.json({ lessons: [] });
     }
+
+    await ensureTrickLessonsForTrack(track.id, track.slug).catch(() => {});
 
     const rows = await db
       .select({

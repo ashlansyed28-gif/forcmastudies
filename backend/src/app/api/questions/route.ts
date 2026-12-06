@@ -45,10 +45,16 @@ export async function GET(req: Request) {
       conditions.push(or(ilike(questions.text, `%${qSearch}%`), ilike(questions.explanation, `%${qSearch}%`))!);
     }
 
+    if (view === "updated") {
+      conditions.push(eq(questions.isNewThisWeek, true));
+    }
+
     const orderBy =
       view === "repeated"
         ? [desc(questions.frequencyCount), desc(questions.id)]
-        : [asc(questions.id)];
+        : view === "updated"
+          ? [desc(questions.updatedAt), desc(questions.id)]
+          : [asc(questions.id)];
 
     const rows = await db
       .select({

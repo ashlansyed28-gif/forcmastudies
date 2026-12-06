@@ -140,7 +140,7 @@ export const notes = pgTable(
 
 export interface LessonCard {
   id: string;
-  type: "concept" | "example" | "quiz";
+  type: "concept" | "trick" | "example" | "quiz";
   title: string;
   body: string;
   question?: string;

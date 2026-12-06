@@ -20,6 +20,7 @@ import { BSC_LESSONS, BSC_QUESTIONS, BSC_ROADMAP, BSC_SUBJECTS } from "./seed-da
 import { CMA_LESSONS, CMA_QUESTIONS, CMA_ROADMAP, CMA_SUBJECTS } from "./seed-data-cma";
 import { seedPhase3And4 } from "./seed-phase3-4";
 import { seedAllCourseSubjects } from "./seed-all-subjects";
+import { seedAllTrickLessons } from "./seed-tricks-lessons";
 import { seedLiveEngineDefaults } from "../lib/live-engine/pipeline";
 import { generateShortCode, hashPassword } from "../lib/auth/crypto";
 
@@ -355,6 +356,7 @@ export async function runSeed() {
   await seedAccounts(bcom.id);
   await seedPhase3And4();
   await seedAllCourseSubjects();
+  await seedAllTrickLessons();
   await seedLiveEngineDefaults();
 
   console.log("SkillPrep seed completed successfully.");

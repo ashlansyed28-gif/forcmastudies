@@ -151,15 +151,20 @@ export async function searchTrustedWeb(
       }
     }
 
-    // Wikipedia Open Search / Summary API (free, no key needed)
-    try {
-      const cleanTerm = query
-        .replace(/syllabus|previous year|important questions|2025|2026|India/gi, "")
-        .trim()
-        .slice(0, 60);
-      if (cleanTerm.length >= 3) {
+    // Wikipedia Open Search / Summary API + DuckDuckGo Instant Answer (free, zero-key)
+    const cleanTerm = query
+      .replace(/site:\S+/gi, "")
+      .replace(/\bOR\b/g, " ")
+      .replace(/syllabus|previous year|important questions|exam pattern|updates|2025|2026|India/gi, "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 65);
+
+    if (cleanTerm.length >= 3) {
+      try {
         const wikiRes = await fetch(
-          `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(cleanTerm)}&format=json&srlimit=2`
+          `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(cleanTerm)}&format=json&srlimit=3`,
+          { signal: AbortSignal.timeout(7000) }
         );
         if (wikiRes.ok) {
           const wJson = (await wikiRes.json()) as {
@@ -174,9 +179,33 @@ export async function searchTrustedWeb(
             });
           }
         }
+      } catch {
+        // Offline / network disabled cleanly falls back
       }
-    } catch {
-      // Offline / network disabled cleanly falls back
+
+      try {
+        const ddgRes = await fetch(
+          `https://api.duckduckgo.com/?q=${encodeURIComponent(cleanTerm)}&format=json&no_html=1&skip_disambig=1`,
+          { signal: AbortSignal.timeout(6000) }
+        );
+        if (ddgRes.ok) {
+          const ddg = (await ddgRes.json()) as {
+            Heading?: string;
+            AbstractText?: string;
+            AbstractURL?: string;
+          };
+          if (ddg.AbstractText && ddg.AbstractURL) {
+            hits.push({
+              title: ddg.Heading || cleanTerm,
+              url: ddg.AbstractURL,
+              snippet: ddg.AbstractText.slice(0, 500),
+              trusted: isPreferredEducationalDomain(ddg.AbstractURL),
+            });
+          }
+        }
+      } catch {
+        // optional DuckDuckGo enrichment
+      }
     }
   }
 

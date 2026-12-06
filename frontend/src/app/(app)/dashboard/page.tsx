@@ -257,9 +257,34 @@ export default function DashboardPage() {
       {/* SCREEN 1 CONTENT: Swipeable Hero Cards + 2-Col Lessons + Course->Subjects Explorer */}
       {activeTab === "today" && (
         <div className="space-y-5">
+          {/* Highlighted AI Doubt Coach Card */}
+          <Link
+            href="/ai-coach"
+            className="block rounded-[26px] bg-gradient-to-r from-[#5B4CE0] via-[#7C6CF6] to-[#FF6B2C] p-4 sm:p-5 text-white shadow-md hover:opacity-95 transition"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0 space-y-1">
+                <div className="flex items-center gap-1.5">
+                  <span className="rounded-full bg-white/25 px-2.5 py-0.5 text-[10px] font-black uppercase">
+                    ✨ Featured • 100% Free
+                  </span>
+                </div>
+                <h2 className="text-base sm:text-lg font-extrabold leading-snug">
+                  Ask AI Doubt Coach ({selectedSlug.toUpperCase()})
+                </h2>
+                <p className="text-xs text-white/90 leading-snug">
+                  Instant step-by-step answers, worked numericals, practice MCQs & photo help.
+                </p>
+              </div>
+              <span className="h-11 w-11 rounded-full bg-white text-[#5B4CE0] inline-flex items-center justify-center shrink-0 shadow-sm">
+                <Sparkles className="h-5 w-5" />
+              </span>
+            </div>
+          </Link>
+
           {/* Swipeable Pastel Hero Cards with Botanical Watermarks & Stacked Avatars */}
-          <div className="flex gap-3.5 overflow-x-auto no-scrollbar pb-1 snap-x">
-            <div className="min-w-[260px] sm:min-w-[300px] flex-1 snap-start rounded-[28px] bg-[#E7DFF9] dark:bg-violet-950/40 p-5 relative overflow-hidden flex flex-col justify-between min-h-[210px]">
+          <div className="flex gap-3 overflow-x-auto no-scrollbar pb-1 snap-x">
+            <div className="w-[82%] min-w-[235px] sm:w-auto sm:min-w-[285px] flex-1 snap-start rounded-[26px] bg-[#E7DFF9] dark:bg-violet-950/40 p-4 sm:p-5 relative overflow-hidden flex flex-col justify-between min-h-[195px]">
               <BotanicalWatermark className="w-32 h-32 absolute -bottom-4 -right-4 text-[#C6B7F3]" />
 
               <div className="flex items-center justify-between relative z-10">
@@ -302,7 +327,7 @@ export default function DashboardPage() {
               </div>
             </div>
 
-            <div className="min-w-[250px] sm:min-w-[290px] flex-1 snap-start rounded-[28px] bg-[#D9EFE5] dark:bg-emerald-950/40 p-5 relative overflow-hidden flex flex-col justify-between min-h-[210px]">
+            <div className="w-[82%] min-w-[235px] sm:w-auto sm:min-w-[285px] flex-1 snap-start rounded-[26px] bg-[#D9EFE5] dark:bg-emerald-950/40 p-4 sm:p-5 relative overflow-hidden flex flex-col justify-between min-h-[195px]">
               <BotanicalWatermark className="w-32 h-32 absolute -bottom-4 -right-4 text-[#A7DEC5]" />
 
               <div className="flex items-center justify-between relative z-10">
@@ -514,8 +539,8 @@ export default function DashboardPage() {
               }`}
             >
               <div>
-                <div className="flex items-center gap-2 mb-1">
-                  <span className="font-extrabold text-sm">{sub.name}</span>
+                <div className="flex items-center gap-2 mb-1 min-w-0">
+                  <span className="font-extrabold text-sm leading-snug break-words">{sub.name}</span>
                 </div>
                 <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">
                   {sub.topicCount} Topics • {sub.questionCount} Qs •{" "}

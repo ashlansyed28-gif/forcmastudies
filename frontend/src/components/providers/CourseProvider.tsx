@@ -1,16 +1,42 @@
 "use client";
 
-import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { X, Plus, Bell } from "lucide-react";
+import { X, Plus, Bell, Timer } from "lucide-react";
+import {
+  FOCUS_STORAGE_KEY,
+  computeFocusSecondsLeft,
+  createInitialFocusState,
+  formatFocusMMSS,
+  pauseFocusState,
+  resetFocusState,
+  startFocusState,
+  type FocusTimerState,
+} from "@/lib/focus-timer";
 
 export type CourseSlug = "bcom" | "bsc" | "cma";
+
+export interface FocusCompletedInfo {
+  mins: number;
+  xpEarned: number;
+  subjectName: string;
+  completedAt: number;
+}
 
 export interface CourseContextValue {
   trackSlug: CourseSlug;
   semester: number;
   fontSizeScale: "normal" | "large" | "xl";
   unreadNotifications: number;
+  focusTimer: FocusTimerState & {
+    secondsLeft: number;
+    lastCompleted: FocusCompletedInfo | null;
+  };
+  startFocusTimer: (opts?: { presetMins?: number; subjectId?: string; subjectName?: string }) => void;
+  pauseFocusTimer: () => void;
+  resetFocusTimer: (presetMins?: number) => void;
+  setFocusSubject: (subjectId: string, subjectName?: string) => void;
+  logFocusBlockNow: (mins?: number) => Promise<void>;
   setFontSizeScale: (scale: "normal" | "large" | "xl") => Promise<void>;
   switchCourse: (newTrack: CourseSlug, semester?: number) => Promise<boolean>;
   openQuickTask: (prefill?: {
@@ -22,6 +48,8 @@ export interface CourseContextValue {
   refreshUnreadCount: () => Promise<void>;
 }
 
+const DEFAULT_FOCUS = createInitialFocusState(25);
+
 const CourseContext = createContext<CourseContextValue | null>(null);
 
 export function useCourse(): CourseContextValue {
@@ -32,6 +60,12 @@ export function useCourse(): CourseContextValue {
       semester: 1,
       fontSizeScale: "normal",
       unreadNotifications: 0,
+      focusTimer: { ...DEFAULT_FOCUS, secondsLeft: 25 * 60, lastCompleted: null },
+      startFocusTimer: () => {},
+      pauseFocusTimer: () => {},
+      resetFocusTimer: () => {},
+      setFocusSubject: () => {},
+      logFocusBlockNow: async () => {},
       setFontSizeScale: async () => {},
       switchCourse: async () => false,
       openQuickTask: () => {},
@@ -39,6 +73,32 @@ export function useCourse(): CourseContextValue {
     };
   }
   return ctx;
+}
+
+function playFocusChime() {
+  if (typeof window === "undefined") return;
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    [523.25, 659.25, 783.99].forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, now + i * 0.14);
+      gain.gain.setValueAtTime(0.08, now + i * 0.14);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.14 + 0.32);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + i * 0.14);
+      osc.stop(now + i * 0.14 + 0.34);
+    });
+  } catch {
+    // Web Audio optional
+  }
 }
 
 export function CourseProvider({
@@ -60,6 +120,14 @@ export function CourseProvider({
   );
   const [unreadNotifications, setUnreadNotifications] = useState(0);
 
+  // Global background-safe Focus Timer state
+  const [focusState, setFocusState] = useState<FocusTimerState>(DEFAULT_FOCUS);
+  const [focusSecondsLeft, setFocusSecondsLeft] = useState(25 * 60);
+  const [lastCompleted, setLastCompleted] = useState<FocusCompletedInfo | null>(null);
+  const [focusToast, setFocusToast] = useState<string | null>(null);
+  const completedCyclesRef = useRef<Set<string>>(new Set());
+  const baseTitleRef = useRef<string>("SkillPrep — B.Com, B.Sc. & CMA Exam Prep");
+
   // Global Quick-Add Task modal available on every screen
   const [quickTaskOpen, setQuickTaskOpen] = useState(false);
   const [qtTitle, setQtTitle] = useState("");
@@ -77,6 +145,155 @@ export function CourseProvider({
   useEffect(() => {
     setTrackSlug(initialTrackSlug);
   }, [initialTrackSlug]);
+
+  // Restore saved Focus Timer on mount (survives page navigation & browser reload)
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (document.title && !document.title.includes("🎯")) {
+      baseTitleRef.current = document.title;
+    }
+    try {
+      const raw = localStorage.getItem(FOCUS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as FocusTimerState;
+        if (parsed && typeof parsed.presetMins === "number") {
+          setFocusState(parsed);
+          setFocusSecondsLeft(computeFocusSecondsLeft(parsed));
+        }
+      }
+    } catch {
+      // ignore corrupted storage
+    }
+  }, []);
+
+  // Persist Focus Timer state to localStorage
+  const updateFocusState = useCallback((updater: (prev: FocusTimerState) => FocusTimerState) => {
+    setFocusState((prev) => {
+      const next = updater(prev);
+      try {
+        localStorage.setItem(FOCUS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore quota errors
+      }
+      setFocusSecondsLeft(computeFocusSecondsLeft(next));
+      return next;
+    });
+  }, []);
+
+  const recordFocusCompletion = useCallback(
+    async (mins: number, subjId: string, subjName: string, cycleId: string | null) => {
+      if (cycleId && completedCyclesRef.current.has(cycleId)) return;
+      if (cycleId) completedCyclesRef.current.add(cycleId);
+
+      playFocusChime();
+      if (typeof window !== "undefined" && "Notification" in window && Notification.permission === "granted") {
+        try {
+          new Notification("Focus Sprint Complete! 🎉", {
+            body: `You completed ${mins} mins${subjName ? ` on ${subjName}` : ""}. XP & streak updated!`,
+          });
+        } catch {
+          // Notification optional
+        }
+      }
+
+      try {
+        const res = await fetch("/api/pomodoro", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            durationMins: mins,
+            subjectId: subjId ? Number(subjId) : undefined,
+            label: subjName ? `${mins}m ${subjName}` : `${mins}m Focus Sprint`,
+          }),
+        });
+        const d = await res.json().catch(() => ({}));
+        const xpEarned = d.xpEarned || Math.min(40, Math.max(10, Math.round(mins * 0.8)));
+        setLastCompleted({ mins, xpEarned, subjectName: subjName, completedAt: Date.now() });
+        setFocusToast(`Focus complete! Logged ${mins} mins (+${xpEarned} XP)`);
+        setTimeout(() => setFocusToast(null), 4500);
+      } catch {
+        setFocusToast(`Focus block complete (${mins} mins)!`);
+        setTimeout(() => setFocusToast(null), 4500);
+      }
+    },
+    []
+  );
+
+  // Wall-clock tick + visibility/focus wake-up so timer NEVER drifts or stops in background tabs
+  useEffect(() => {
+    if (focusState.status !== "running") {
+      if (typeof document !== "undefined" && document.title.startsWith("⏱ ")) {
+        document.title = baseTitleRef.current;
+      }
+      return;
+    }
+
+    const syncNow = () => {
+      const left = computeFocusSecondsLeft(focusState, Date.now());
+      setFocusSecondsLeft(left);
+      if (typeof document !== "undefined") {
+        document.title = `⏱ ${formatFocusMMSS(left)} • ${focusState.subjectName || "Focus"} — SkillPrep`;
+      }
+      if (left <= 0) {
+        const finishedMins = focusState.presetMins;
+        const finishedSubjId = focusState.subjectId;
+        const finishedSubjName = focusState.subjectName;
+        const finishedCycleId = focusState.cycleId;
+        updateFocusState((prev) => resetFocusState(prev, prev.presetMins));
+        void recordFocusCompletion(finishedMins, finishedSubjId, finishedSubjName, finishedCycleId);
+      }
+    };
+
+    syncNow();
+    const id = setInterval(syncNow, 500);
+    window.addEventListener("focus", syncNow);
+    document.addEventListener("visibilitychange", syncNow);
+
+    return () => {
+      clearInterval(id);
+      window.removeEventListener("focus", syncNow);
+      document.removeEventListener("visibilitychange", syncNow);
+      if (typeof document !== "undefined" && document.title.startsWith("⏱ ")) {
+        document.title = baseTitleRef.current;
+      }
+    };
+  }, [focusState, recordFocusCompletion, updateFocusState]);
+
+  const startFocusTimer = useCallback(
+    (opts?: { presetMins?: number; subjectId?: string; subjectName?: string }) => {
+      updateFocusState((prev) => startFocusState(prev, opts, Date.now()));
+    },
+    [updateFocusState]
+  );
+
+  const pauseFocusTimer = useCallback(() => {
+    updateFocusState((prev) => pauseFocusState(prev, Date.now()));
+  }, [updateFocusState]);
+
+  const resetFocusTimer = useCallback(
+    (presetMins?: number) => {
+      updateFocusState((prev) => resetFocusState(prev, presetMins));
+    },
+    [updateFocusState]
+  );
+
+  const setFocusSubject = useCallback(
+    (subjectId: string, subjectName = "") => {
+      updateFocusState((prev) => ({ ...prev, subjectId, subjectName }));
+    },
+    [updateFocusState]
+  );
+
+  const logFocusBlockNow = useCallback(
+    async (mins?: number) => {
+      const targetMins = mins ?? focusState.presetMins;
+      const subjId = focusState.subjectId;
+      const subjName = focusState.subjectName;
+      updateFocusState((prev) => resetFocusState(prev, targetMins));
+      await recordFocusCompletion(targetMins, subjId, subjName, `manual-${Date.now()}`);
+    },
+    [focusState.presetMins, focusState.subjectId, focusState.subjectName, recordFocusCompletion, updateFocusState]
+  );
 
   useEffect(() => {
     const root = document.documentElement;
@@ -106,7 +323,6 @@ export function CourseProvider({
     return () => clearInterval(id);
   }, [refreshUnreadCount]);
 
-  // Register lightweight PWA Service Worker for offline notes & flashcards
   useEffect(() => {
     if (typeof window !== "undefined" && "serviceWorker" in navigator) {
       navigator.serviceWorker.register("/sw.js").catch(() => {});
@@ -208,6 +424,16 @@ export function CourseProvider({
         semester,
         fontSizeScale,
         unreadNotifications,
+        focusTimer: {
+          ...focusState,
+          secondsLeft: focusSecondsLeft,
+          lastCompleted,
+        },
+        startFocusTimer,
+        pauseFocusTimer,
+        resetFocusTimer,
+        setFocusSubject,
+        logFocusBlockNow,
         setFontSizeScale,
         switchCourse,
         openQuickTask,
@@ -220,6 +446,13 @@ export function CourseProvider({
         <div className="fixed top-16 right-4 z-50 rounded-2xl bg-slate-900 text-white px-4 py-2.5 text-xs font-bold shadow-lg flex items-center gap-2">
           <Bell className="h-3.5 w-3.5 text-amber-400" />
           {qtSavedToast}
+        </div>
+      )}
+
+      {focusToast && (
+        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 rounded-full bg-emerald-600 text-white px-4 py-2 text-xs font-extrabold shadow-xl flex items-center gap-2">
+          <Timer className="h-4 w-4 shrink-0" />
+          <span>{focusToast}</span>
         </div>
       )}
 

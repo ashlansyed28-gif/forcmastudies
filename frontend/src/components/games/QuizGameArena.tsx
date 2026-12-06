@@ -522,8 +522,10 @@ export function QuizGameArena({
     advanceQuestion(roundScore, correctCount);
   }
 
-  async function handleToggleBookmark() {
-    const q = activeQuiz?.questions[qIndex];
+  async function handleToggleBookmark(targetQuestionId?: number) {
+    const q = targetQuestionId
+      ? { id: targetQuestionId }
+      : activeQuiz?.questions[qIndex];
     if (!q?.id) {
       setBookmarkFeedback("Practice prompt — DB questions support saving!");
       return;
@@ -541,7 +543,7 @@ export function QuizGameArena({
         else next.delete(q.id!);
         return next;
       });
-      setBookmarkFeedback(json.bookmarked ? "Saved to Bookmarks" : "Removed bookmark");
+      setBookmarkFeedback(json.bookmarked ? "Saved to Saved Tab ✓" : "Removed from Saved");
     } catch {
       setBookmarkFeedback("Could not update bookmark");
     }
@@ -572,12 +574,12 @@ export function QuizGameArena({
       : 0;
 
   return (
-    <div className="max-w-[440px] mx-auto select-none">
+    <div className="w-full max-w-[440px] mx-auto select-none">
       {/* ============================================================
           SCREEN 1: QUIZ GAMES LOBBY / HUB
       ============================================================ */}
       {screen === "hub" && (
-        <div className="rounded-[34px] bg-gradient-to-b from-[#7E6CF6] via-[#B4A7FA] to-[#F3F0FF] p-4 shadow-xl text-slate-900 space-y-5 border border-white/40">
+        <div className="rounded-[28px] sm:rounded-[34px] bg-gradient-to-b from-[#7E6CF6] via-[#B4A7FA] to-[#F3F0FF] p-3 sm:p-4 shadow-xl text-slate-900 space-y-4 sm:space-y-5 border border-white/40">
           {/* Top Header Bar: Avatar + Name + Rank on Left | Orange XP Pill on Right */}
           <div className="flex items-center justify-between pt-1">
             <div className="flex items-center gap-2.5 min-w-0">
@@ -758,9 +760,9 @@ export function QuizGameArena({
                 {decks.map((deck) => (
                   <div
                     key={deck.slug}
-                    className="rounded-[24px] bg-white p-3.5 shadow-md flex flex-col justify-between gap-3 border border-white/80"
+                    className="rounded-[22px] sm:rounded-[24px] bg-white p-2.5 sm:p-3.5 shadow-md flex flex-col justify-between gap-2.5 sm:gap-3 border border-white/80 min-w-0"
                   >
-                    <div className="h-24 rounded-2xl bg-[#F4F2FF] flex items-center justify-center relative overflow-hidden">
+                    <div className="h-20 sm:h-24 rounded-2xl bg-[#F4F2FF] flex items-center justify-center relative overflow-hidden">
                       <span className="absolute top-2 right-2 rounded-full bg-white px-2 py-0.5 text-[10px] font-extrabold text-[#5D4CE0] shadow-2xs">
                         Max {deck.questions.length} Q
                       </span>
@@ -889,7 +891,7 @@ export function QuizGameArena({
             <button
               type="button"
               aria-label="Bookmark question"
-              onClick={handleToggleBookmark}
+              onClick={() => handleToggleBookmark()}
               className={`h-10 w-10 rounded-full inline-flex items-center justify-center shadow-md active:scale-95 ${
                 currentQuestion.id && bookmarkedIds.has(currentQuestion.id)
                   ? "bg-[#FF6B2C] text-white"
@@ -1140,7 +1142,7 @@ export function QuizGameArena({
           {/* White Celebration Card with Purple Rank Ribbon Crest */}
           <div className="rounded-[28px] bg-white p-6 shadow-xl flex flex-col items-center text-center space-y-5">
             {/* Ribbon Banner Crest matching Screenshot Screen 3 */}
-            <div className="relative pt-7 pb-6 px-8 rounded-2xl rounded-b-[46px] bg-gradient-to-b from-[#8F7CF9] via-[#B6AAFC] to-[#DED8FF] text-white shadow-lg w-[205px]">
+            <div className="relative pt-7 pb-6 px-6 sm:px-8 rounded-2xl rounded-b-[46px] bg-gradient-to-b from-[#8F7CF9] via-[#B6AAFC] to-[#DED8FF] text-white shadow-lg w-full max-w-[205px]">
               {/* Top Horizontal Ribbon Bar */}
               <div className="absolute -top-2 inset-x-3 h-3 rounded-full bg-[#6955E8] shadow-xs" />
 
@@ -1208,9 +1210,29 @@ export function QuizGameArena({
                         : "bg-rose-50/70 border-rose-200"
                     }`}
                   >
-                    <p className="font-extrabold text-slate-900">
-                      Q{idx + 1}. {row.question.prompt}
-                    </p>
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="font-extrabold text-slate-900">
+                        Q{idx + 1}. {row.question.prompt}
+                      </p>
+                      {row.question.id && (
+                        <button
+                          type="button"
+                          onClick={() => handleToggleBookmark(row.question.id)}
+                          className={`h-7 px-2 rounded-full text-[10px] font-bold inline-flex items-center gap-1 shrink-0 border ${
+                            bookmarkedIds.has(row.question.id)
+                              ? "bg-amber-100 border-amber-300 text-amber-900"
+                              : "bg-white border-slate-200 text-slate-600"
+                          }`}
+                        >
+                          <Bookmark
+                            className={`h-3 w-3 ${
+                              bookmarkedIds.has(row.question.id) ? "fill-amber-500 text-amber-500" : ""
+                            }`}
+                          />
+                          {bookmarkedIds.has(row.question.id) ? "Saved" : "Save"}
+                        </button>
+                      )}
+                    </div>
                     <p className="mt-1 font-bold text-emerald-800">
                       Correct: {row.question.options[row.question.correctIndex]}
                     </p>

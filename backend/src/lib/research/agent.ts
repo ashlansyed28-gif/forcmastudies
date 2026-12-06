@@ -77,43 +77,82 @@ function buildFallbackResearchPayload(
   hits: WebSearchHit[],
   today: string
 ): ResearchedPayload {
-  const snippetContext = hits[0]?.snippet
-    ? `Latest source excerpt (${hits[0].url}): ${hits[0].snippet.slice(0, 220)}`
+  const firstHit = hits[0];
+  const secondHit = hits[1];
+  const liveTitle = firstHit?.title || subjectName;
+  const liveExcerpt = (firstHit?.snippet || "").replace(/\s+/g, " ").trim();
+  const secondExcerpt = (secondHit?.snippet || "").replace(/\s+/g, " ").trim();
+
+  const snippetContext = liveExcerpt
+    ? `Live reference (${firstHit?.url || sourceUrl}): ${liveExcerpt.slice(0, 260)}`
     : `Current ${today} ${trackSlug.toUpperCase()} syllabus pattern for ${subjectName}.`;
 
   const topTopic = existingTopicNames[0] || `${subjectName} Core Principles`;
   const secondTopic = existingTopicNames[1] || `${subjectName} Practical Applications`;
 
+  const factLine = liveExcerpt
+    ? liveExcerpt.split(/[.!?]/).find((s) => s.trim().length > 25)?.trim() || liveExcerpt.slice(0, 140)
+    : `${topTopic} focuses on verified principles, statutory rules, and standard computation formats`;
+
+  const generatedQuestions: ResearchedPayload["questions"] = [
+    {
+      topic: topTopic,
+      type: "mcq",
+      difficulty: "medium",
+      question: `[Live ${today}] Regarding "${liveTitle}" in ${subjectName} (${trackSlug.toUpperCase()}), which statement is accurate?`,
+      options: [
+        factLine.slice(0, 140),
+        "Historical figures are recorded without verifying current period rules or SI/statutory standards",
+        "All adjustments and compliance limits are omitted from working notes",
+        "Provisional estimates permanently override audited/measured records",
+      ],
+      correct_answer: factLine.slice(0, 140),
+      worked_solution: `Reference (${firstHit?.url || sourceUrl}): ${factLine}`,
+      explanation: `${factLine}. Verified from live reference update (${today}).`,
+      topper_tip: `Highlight key terms from ${topTopic} first and verify effective date (${today}) in exam answers.`,
+      year_asked: today.slice(0, 4),
+      repeat_count: 4,
+      source_url: firstHit?.url || sourceUrl,
+    },
+  ];
+
+  if (secondExcerpt || secondTopic !== topTopic) {
+    const fact2 = secondExcerpt
+      ? secondExcerpt.split(/[.!?]/).find((s) => s.trim().length > 25)?.trim() ||
+        secondExcerpt.slice(0, 140)
+      : `${secondTopic} requires systematic step-by-step application and cross-verification in ${subjectName}`;
+
+    generatedQuestions.push({
+      topic: secondTopic,
+      type: "mcq",
+      difficulty: "medium",
+      question: `[Real-Time Sync ${today}] In ${subjectName} — ${secondTopic}, which practice aligns with current ${trackSlug.toUpperCase()} assessment guidelines?`,
+      options: [
+        "Skipping reconciliation/unit verification to save time",
+        fact2.slice(0, 140),
+        "Ignoring amendments and statutory thresholds after FY closing",
+        "Treating unrelated topic rules as interchangeable without adjustments",
+      ],
+      correct_answer: fact2.slice(0, 140),
+      worked_solution: `Live source note: ${fact2}`,
+      explanation: `${fact2}. Always cross-check ${secondTopic} questions against latest official updates.`,
+      topper_tip: `Write a clean working note for ${secondTopic} before selecting your final option.`,
+      year_asked: today.slice(0, 4),
+      repeat_count: 3,
+      source_url: secondHit?.url || firstHit?.url || sourceUrl,
+    });
+  }
+
   return {
     syllabus_summary: `${subjectName} (${trackSlug.toUpperCase()}) covers conceptual foundations, numerical/case applications, and recent regulatory or scientific updates. ${snippetContext}`,
-    current_update_title: `${subjectName} — Syllabus & Exam Update (${today})`,
+    current_update_title: `${subjectName} — Live Update (${today})`,
     current_update_summary: snippetContext,
     effective_date: today,
     important_topics: [
       { title: topTopic, importance_score: 9, frequency_score: 8 },
       { title: secondTopic, importance_score: 8, frequency_score: 7 },
     ],
-    questions: [
-      {
-        topic: topTopic,
-        type: "mcq",
-        difficulty: "medium",
-        question: `[${today} Update] In ${subjectName} (${trackSlug.toUpperCase()}), which approach ensures full exam accuracy when solving problems on ${topTopic}?`,
-        options: [
-          `Following the latest official ${topTopic} guidelines, units/formats, and cross-checks`,
-          "Relying on unverified shortcuts that ignore statutory/scientific conditions",
-          "Omitting intermediate working notes and boundary checks",
-          "Treating outdated rules as unchanged without checking effective dates",
-        ],
-        correct_answer: `Following the latest official ${topTopic} guidelines, units/formats, and cross-checks`,
-        worked_solution: `Step 1: Verify the current ${topTopic} rule as of ${today}. Step 2: Apply exact format/formula.`,
-        explanation: `Examiners deduct marks when students apply outdated rules or skip units/formats in ${topTopic}. Always verify against the current official source.`,
-        topper_tip: `State the governing section, formula, or standard clearly at the start of your answer on ${topTopic}.`,
-        year_asked: today.slice(0, 4),
-        repeat_count: 4,
-        source_url: sourceUrl,
-      },
-    ],
+    questions: generatedQuestions,
   };
 }
 

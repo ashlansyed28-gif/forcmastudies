@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
-import { Pause, Play, RotateCcw, Timer, Sparkles } from "lucide-react";
+import React, { useCallback, useEffect, useState } from "react";
+import { Pause, Play, RotateCcw, Timer, Sparkles, BellRing, CheckCircle2 } from "lucide-react";
 import { useCourse } from "@/components/providers/CourseProvider";
+import { formatFocusMMSS } from "@/lib/focus-timer";
 
 interface SubjectOpt {
   id: number;
@@ -18,111 +19,132 @@ interface SessionRow {
 }
 
 export default function FocusPage() {
-  const { trackSlug } = useCourse();
-  const [presetMins, setPresetMins] = useState(25);
-  const [secondsLeft, setSecondsLeft] = useState(25 * 60);
-  const [running, setRunning] = useState(false);
-  const [subjectId, setSubjectId] = useState<string>("");
+  const {
+    trackSlug,
+    focusTimer,
+    startFocusTimer,
+    pauseFocusTimer,
+    resetFocusTimer,
+    setFocusSubject,
+    logFocusBlockNow,
+  } = useCourse();
+
   const [subjects, setSubjects] = useState<SubjectOpt[]>([]);
   const [sessions, setSessions] = useState<SessionRow[]>([]);
   const [totalFocusMins, setTotalFocusMins] = useState(0);
-  const [toast, setToast] = useState<string | null>(null);
+  const [notifPerm, setNotifPerm] = useState<string>("default");
+  const [loggingNow, setLoggingNow] = useState(false);
 
-  async function loadFocus() {
+  const loadFocus = useCallback(async () => {
     const res = await fetch("/api/pomodoro");
     if (!res.ok) return;
     const d = await res.json();
-    setSubjects(d.subjects || []);
+    const list: SubjectOpt[] = d.subjects || [];
+    setSubjects(list);
     setSessions(d.sessions || []);
     setTotalFocusMins(d.totalFocusMins || 0);
-    if (!subjectId && d.subjects?.[0]) {
-      setSubjectId(String(d.subjects[0].id));
+    if (!focusTimer.subjectId && list[0]) {
+      setFocusSubject(String(list[0].id), list[0].name);
     }
-  }
+  }, [focusTimer.subjectId, setFocusSubject]);
 
   useEffect(() => {
     loadFocus();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    if (typeof window !== "undefined" && "Notification" in window) {
+      setNotifPerm(Notification.permission);
+    }
+  }, [loadFocus]);
 
+  // Reload session history automatically when background timer finishes a block
   useEffect(() => {
-    if (!running) return;
-    const id = setInterval(() => {
-      setSecondsLeft((prev) => {
-        if (prev <= 1) {
-          clearInterval(id);
-          return 0;
-        }
-        return prev - 1;
+    if (focusTimer.lastCompleted) {
+      loadFocus();
+    }
+  }, [focusTimer.lastCompleted, loadFocus]);
+
+  async function enableAlerts() {
+    if (typeof window === "undefined" || !("Notification" in window)) return;
+    const p = await Notification.requestPermission();
+    setNotifPerm(p);
+  }
+
+  function handleToggleRun() {
+    if (focusTimer.status === "running") {
+      pauseFocusTimer();
+    } else {
+      const selSub = subjects.find((s) => String(s.id) === focusTimer.subjectId);
+      startFocusTimer({
+        presetMins: focusTimer.presetMins,
+        subjectId: focusTimer.subjectId,
+        subjectName: selSub?.name || focusTimer.subjectName,
       });
-    }, 1000);
-    return () => clearInterval(id);
-  }, [running]);
-
-  useEffect(() => {
-    if (running && secondsLeft === 0) {
-      setRunning(false);
-      logFocusSession(presetMins);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [secondsLeft, running]);
-
-  async function logFocusSession(mins: number) {
-    const res = await fetch("/api/pomodoro", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        durationMins: mins,
-        subjectId: subjectId ? Number(subjectId) : undefined,
-        label: `${mins}m Focus Sprint`,
-      }),
-    });
-    const d = await res.json();
-    if (res.ok) {
-      setToast(`Focus block complete! Logged ${mins} mins (+${d.xpEarned || 15} XP)`);
-      await loadFocus();
     }
   }
 
-  function pickPreset(mins: number) {
-    setRunning(false);
-    setPresetMins(mins);
-    setSecondsLeft(mins * 60);
-  }
-
-  const mm = String(Math.floor(secondsLeft / 60)).padStart(2, "0");
-  const ss = String(secondsLeft % 60).padStart(2, "0");
-  const pct = Math.round(((presetMins * 60 - secondsLeft) / Math.max(1, presetMins * 60)) * 100);
+  const totalSec = Math.max(1, focusTimer.presetMins * 60);
+  const pct = Math.max(
+    0,
+    Math.min(100, Math.round(((totalSec - focusTimer.secondsLeft) / totalSec) * 100))
+  );
+  const timeDisplay = formatFocusMMSS(focusTimer.secondsLeft);
 
   return (
     <div className="max-w-md md:max-w-3xl mx-auto space-y-5">
-      <div>
-        <h1 className="text-2xl font-extrabold flex items-center gap-2">
-          <Timer className="h-6 w-6 text-[#7C6CF6]" />
-          {trackSlug.toUpperCase()} Pomodoro Focus Timer
-        </h1>
-        <p className="text-xs text-slate-500">
-          Tag a subject, stay distraction-free, and feed study hours directly into your Analytics.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h1 className="text-2xl font-extrabold flex items-center gap-2">
+            <Timer className="h-6 w-6 text-[#7C6CF6]" />
+            {trackSlug.toUpperCase()} Pomodoro Focus Timer
+          </h1>
+          <p className="text-xs text-slate-500">
+            Keep studying anywhere in the app or switch tabs—your wall-clock timer keeps running in
+            the background.
+          </p>
+        </div>
+
+        {notifPerm !== "granted" && (
+          <button
+            type="button"
+            onClick={enableAlerts}
+            className="h-9 px-3 rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-bold inline-flex items-center gap-1.5"
+          >
+            <BellRing className="h-3.5 w-3.5 text-[#7C6CF6]" />
+            Enable Background Alert
+          </button>
+        )}
       </div>
 
-      {toast && (
-        <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-3 text-xs font-bold text-emerald-900 flex items-center gap-2">
-          <Sparkles className="h-4 w-4" /> {toast}
+      {focusTimer.lastCompleted && (
+        <div className="rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 p-3 text-xs font-bold text-emerald-900 dark:text-emerald-200 flex items-center gap-2">
+          <Sparkles className="h-4 w-4 shrink-0" />
+          <span>
+            Last sprint logged: {focusTimer.lastCompleted.mins} mins (+{focusTimer.lastCompleted.xpEarned} XP)
+          </span>
         </div>
       )}
 
-      <section className="rounded-[30px] bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-6 shadow-sm space-y-5 text-center">
+      <section className="rounded-[30px] bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 sm:p-6 shadow-sm space-y-5 text-center">
+        <div className="inline-flex items-center gap-1.5 rounded-full bg-[#EFEAFE] dark:bg-violet-950/60 text-[#5B4CE0] dark:text-violet-200 px-3 py-1 text-[11px] font-extrabold">
+          <CheckCircle2 className="h-3.5 w-3.5" />
+          <span>
+            {focusTimer.status === "running"
+              ? "Running in Background — safe to switch pages/tabs"
+              : focusTimer.status === "paused"
+                ? "Paused — progress preserved"
+                : "Background Wall-Clock Ready"}
+          </span>
+        </div>
+
         <div className="flex justify-center gap-2">
           {[15, 25, 50].map((m) => (
             <button
               key={m}
               type="button"
-              onClick={() => pickPreset(m)}
+              onClick={() => resetFocusTimer(m)}
               className={`h-9 px-4 rounded-full text-xs font-extrabold ${
-                presetMins === m
+                focusTimer.presetMins === m
                   ? "bg-[#7C6CF6] text-white"
-                  : "bg-slate-100 dark:bg-slate-800 text-slate-600"
+                  : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
               }`}
             >
               {m} Min
@@ -135,9 +157,13 @@ export default function FocusPage() {
             Tag {trackSlug.toUpperCase()} Subject
           </label>
           <select
-            value={subjectId}
-            onChange={(e) => setSubjectId(e.target.value)}
-            className="w-full h-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent px-3 text-xs font-bold"
+            value={focusTimer.subjectId}
+            onChange={(e) => {
+              const id = e.target.value;
+              const name = subjects.find((s) => String(s.id) === id)?.name || "";
+              setFocusSubject(id, name);
+            }}
+            className="w-full h-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-xs font-bold"
           >
             {subjects.map((s) => (
               <option key={s.id} value={s.id}>
@@ -149,11 +175,11 @@ export default function FocusPage() {
 
         <div className="py-2">
           <p className="text-5xl font-black tracking-tight tabular-nums text-slate-900 dark:text-white">
-            {mm}:{ss}
+            {timeDisplay}
           </p>
           <div className="mt-4 h-2.5 w-full max-w-xs mx-auto rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
             <div
-              className="h-full bg-[#7C6CF6] transition-all duration-1000"
+              className="h-full bg-[#7C6CF6] transition-all duration-500"
               style={{ width: `${pct}%` }}
             />
           </div>
@@ -162,15 +188,23 @@ export default function FocusPage() {
         <div className="flex flex-wrap justify-center gap-2.5">
           <button
             type="button"
-            onClick={() => setRunning((r) => !r)}
+            onClick={handleToggleRun}
             className="h-12 px-7 rounded-full bg-[#7C6CF6] hover:bg-[#6A59E6] text-white text-sm font-extrabold inline-flex items-center gap-2 shadow-md"
           >
-            {running ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
-            {running ? "Pause" : "Start Focus"}
+            {focusTimer.status === "running" ? (
+              <Pause className="h-4 w-4" />
+            ) : (
+              <Play className="h-4 w-4" />
+            )}
+            {focusTimer.status === "running"
+              ? "Pause"
+              : focusTimer.status === "paused"
+                ? "Resume Focus"
+                : "Start Focus"}
           </button>
           <button
             type="button"
-            onClick={() => pickPreset(presetMins)}
+            onClick={() => resetFocusTimer(focusTimer.presetMins)}
             className="h-12 w-12 rounded-full border border-slate-200 dark:border-slate-700 inline-flex items-center justify-center"
             aria-label="Reset timer"
           >
@@ -178,10 +212,19 @@ export default function FocusPage() {
           </button>
           <button
             type="button"
-            onClick={() => logFocusSession(presetMins)}
-            className="h-12 px-4 rounded-full bg-emerald-600 text-white text-xs font-extrabold"
+            disabled={loggingNow}
+            onClick={async () => {
+              setLoggingNow(true);
+              try {
+                await logFocusBlockNow(focusTimer.presetMins);
+                await loadFocus();
+              } finally {
+                setLoggingNow(false);
+              }
+            }}
+            className="h-12 px-4 rounded-full bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-extrabold"
           >
-            Log Complete (+XP)
+            {loggingNow ? "Logging..." : "Log Complete (+XP)"}
           </button>
         </div>
       </section>

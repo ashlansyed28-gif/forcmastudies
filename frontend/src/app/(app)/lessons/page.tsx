@@ -17,7 +17,7 @@ interface LessonSummary {
 }
 
 export default function LessonsPage() {
-  const [trackSlug, setTrackSlug] = useState<"bcom" | "bsc">("bcom");
+  const [trackSlug, setTrackSlug] = useState<"bcom" | "bsc" | "cma">("bcom");
   const [lessons, setLessons] = useState<LessonSummary[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -43,12 +43,14 @@ export default function LessonsPage() {
         ];
 
   return (
-    <div className="space-y-6">
+    <div className="max-w-md md:max-w-4xl mx-auto space-y-5">
       <div>
-        <h1 className="text-2xl font-extrabold">Daily 10-Minute Lessons & Skill Courses</h1>
-        <p className="text-sm text-slate-500 dark:text-slate-400">
-          Bite-sized mobile cards with concepts, worked examples, and quick checks. Finish one to
-          extend your streak and earn a free certificate!
+        <h1 className="text-2xl font-extrabold">
+          {trackSlug.toUpperCase()} 10-Min Lessons & Exam Tricks
+        </h1>
+        <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+          Bite-sized mobile cards with memory hooks, shortcut tricks, worked examples, and quick
+          checks.
         </p>
       </div>
 

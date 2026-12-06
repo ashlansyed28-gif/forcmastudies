@@ -1,52 +1,41 @@
-import fs from "node:fs";
-import path from "node:path";
-import { drizzle as drizzlePg } from "drizzle-orm/node-postgres";
-import { drizzle as drizzlePglite } from "drizzle-orm/pglite";
+import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
-import { PGlite } from "@electric-sql/pglite";
 import * as schema from "./schema";
 
-type DbInstance = ReturnType<typeof drizzlePg<typeof schema>>;
+type DbInstance = ReturnType<typeof drizzle<typeof schema>>;
 
 const globalForDb = globalThis as unknown as {
   __skillprepDb?: DbInstance;
   __skillprepPool?: Pool;
-  __skillprepPglite?: PGlite;
 };
+
+function normalizeDatabaseUrl(raw: string | undefined): string {
+  const trimmed = (raw ?? "").trim().replace(/^(['"])(.*)\1$/, "$2").trim();
+  if (!/^postgres(ql)?:\/\//i.test(trimmed)) {
+    throw new Error(
+      "DATABASE_URL must be a valid PostgreSQL connection string (postgres:// or postgresql://)."
+    );
+  }
+  return trimmed;
+}
 
 function getDbInstance(): DbInstance {
   if (globalForDb.__skillprepDb) {
     return globalForDb.__skillprepDb;
   }
 
-  const dbUrl = process.env.DATABASE_URL;
-  const isPostgresUrl = Boolean(dbUrl && /^postgres(ql)?:\/\//i.test(dbUrl));
+  const dbUrl = normalizeDatabaseUrl(process.env.DATABASE_URL);
+  const useSsl = dbUrl.includes("supabase") || process.env.DATABASE_SSL === "true";
+  const pool =
+    globalForDb.__skillprepPool ??
+    new Pool({
+      connectionString: dbUrl,
+      max: 5,
+      ssl: useSsl ? { rejectUnauthorized: false } : undefined,
+    });
+  globalForDb.__skillprepPool = pool;
 
-  let instance: DbInstance;
-  if (isPostgresUrl && dbUrl) {
-    const useSsl = dbUrl.includes("supabase") || process.env.DATABASE_SSL === "true";
-    const pool =
-      globalForDb.__skillprepPool ??
-      new Pool({
-        connectionString: dbUrl,
-        max: 10,
-        ssl: useSsl ? { rejectUnauthorized: false } : undefined,
-      });
-    globalForDb.__skillprepPool = pool;
-    instance = drizzlePg(pool, { schema });
-  } else {
-    const dataDir = path.resolve(
-      process.cwd(),
-      process.env.PGLITE_DATA_DIR || "./data/skillprep-pg"
-    );
-    if (!fs.existsSync(dataDir)) {
-      fs.mkdirSync(dataDir, { recursive: true });
-    }
-    const client = globalForDb.__skillprepPglite ?? new PGlite(dataDir);
-    globalForDb.__skillprepPglite = client;
-    instance = drizzlePglite(client, { schema }) as unknown as DbInstance;
-  }
-
+  const instance = drizzle(pool, { schema });
   globalForDb.__skillprepDb = instance;
   return instance;
 }

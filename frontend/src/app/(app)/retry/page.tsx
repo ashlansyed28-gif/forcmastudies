@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { RotateCcw, CheckCircle2, Flame } from "lucide-react";
+import { RotateCcw, CheckCircle2, Flame, Bookmark } from "lucide-react";
 
 interface RetryItem {
   retryId: number;
@@ -32,16 +32,38 @@ export default function RetryPage() {
     mastered: boolean;
   } | null>(null);
   const [chosen, setChosen] = useState<number | null>(null);
+  const [savedIds, setSavedIds] = useState<Set<number>>(new Set());
 
   async function loadQueue() {
     setLoading(true);
-    const res = await fetch("/api/retry");
+    const [res, bmRes] = await Promise.all([fetch("/api/retry"), fetch("/api/bookmarks")]);
     const data = await res.json();
     setDueItems(data.dueItems || []);
     setTotalInQueue(data.totalInQueue ?? 0);
     setUpcomingCount(data.upcomingCount ?? 0);
     setTodayRetryCount(data.todayRetryCount ?? 0);
+    if (bmRes.ok) {
+      const bmData = await bmRes.json();
+      setSavedIds(new Set((bmData.bookmarks || []).map((b: { id: number }) => b.id)));
+    }
     setLoading(false);
+  }
+
+  async function toggleSave(questionId: number) {
+    const res = await fetch("/api/bookmarks", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ questionId }),
+    });
+    if (res.ok) {
+      const d = await res.json();
+      setSavedIds((prev) => {
+        const next = new Set(prev);
+        if (d.bookmarked) next.add(questionId);
+        else next.delete(questionId);
+        return next;
+      });
+    }
   }
 
   useEffect(() => {
@@ -116,10 +138,28 @@ export default function RetryPage() {
             <span className="rounded-full bg-slate-100 dark:bg-slate-800 px-2.5 py-0.5 font-semibold">
               {current.subjectName} • {current.topicName}
             </span>
-            <span className="rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 px-2.5 py-0.5 font-bold inline-flex items-center gap-1">
-              <RotateCcw className="h-3 w-3" />
-              Interval: {LEVEL_LABELS[current.intervalLevel] || "1 day"} (Missed {current.timesMissed}x)
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 px-2.5 py-0.5 font-bold inline-flex items-center gap-1">
+                <RotateCcw className="h-3 w-3" />
+                {LEVEL_LABELS[current.intervalLevel] || "1 day"} ({current.timesMissed}x)
+              </span>
+              <button
+                type="button"
+                onClick={() => toggleSave(current.questionId)}
+                className={`h-8 px-2.5 rounded-full text-[11px] font-bold inline-flex items-center gap-1 border ${
+                  savedIds.has(current.questionId)
+                    ? "bg-amber-50 border-amber-300 text-amber-800"
+                    : "border-slate-200 dark:border-slate-700 text-slate-600"
+                }`}
+              >
+                <Bookmark
+                  className={`h-3.5 w-3.5 ${
+                    savedIds.has(current.questionId) ? "fill-amber-500 text-amber-500" : ""
+                  }`}
+                />
+                {savedIds.has(current.questionId) ? "Saved" : "Save"}
+              </button>
+            </div>
           </div>
 
           <h2 className="text-lg font-bold mb-4">{current.text}</h2>

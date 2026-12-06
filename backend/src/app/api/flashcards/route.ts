@@ -16,6 +16,7 @@ import {
   computeSm2Schedule,
   createFlashcardIfMissing,
 } from "@/lib/flashcards-sm2";
+import { STARTER_FLASHCARDS_BY_TRACK } from "@/lib/flashcards-starter";
 import { applyQualifyingActionForStreak, awardXp } from "@/lib/activity-logger";
 
 const createCardSchema = z.object({
@@ -32,7 +33,24 @@ const gradeCardSchema = z.object({
   quality: z.coerce.number().int().min(0).max(5), // 0 Again, 2 Hard, 4 Good, 5 Easy
 });
 
-async function syncMistakesAndBookmarksToFlashcards(userId: number, trackId: number) {
+async function syncMistakesAndBookmarksToFlashcards(
+  userId: number,
+  trackId: number,
+  trackSlug: "bcom" | "bsc" | "cma"
+) {
+  // 0. Ensure course-scoped starter Tricks, Formulas & Law flashcards exist
+  const starterCards = STARTER_FLASHCARDS_BY_TRACK[trackSlug] || STARTER_FLASHCARDS_BY_TRACK.bcom;
+  for (const sc of starterCards) {
+    await createFlashcardIfMissing({
+      userId,
+      trackId,
+      front: sc.front,
+      back: sc.back,
+      hint: sc.hint,
+      sourceKind: sc.sourceKind,
+    });
+  }
+
   // 1. Auto-import bookmarked questions for this course
   const bms = await db
     .select({
@@ -113,8 +131,9 @@ export async function GET() {
   try {
     const user = await requireUser();
     const activeTrackId = user.trackId || 1;
+    const trackSlug = user.trackSlug || "bcom";
 
-    await syncMistakesAndBookmarksToFlashcards(user.id, activeTrackId);
+    await syncMistakesAndBookmarksToFlashcards(user.id, activeTrackId, trackSlug);
 
     const now = new Date();
     const allCards = await db

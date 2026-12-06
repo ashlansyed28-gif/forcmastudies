@@ -3,7 +3,7 @@ import type { NextConfig } from "next";
 const frontendOrigin = process.env.NEXT_PUBLIC_APP_URL || "*";
 
 const nextConfig: NextConfig = {
-  serverExternalPackages: ["@electric-sql/pglite", "pg"],
+  serverExternalPackages: ["pg"],
   async headers() {
     return [
       {

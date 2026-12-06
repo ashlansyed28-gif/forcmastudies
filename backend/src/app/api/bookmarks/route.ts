@@ -3,7 +3,7 @@ import { and, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db, bookmarks, questions, subjects, topics } from "@/db";
 import { AuthError, requireUser } from "@/lib/auth/session";
-import { logStudentActivity } from "@/lib/activity-logger";
+import { applyQualifyingActionForStreak, awardXp, logStudentActivity } from "@/lib/activity-logger";
 
 export async function GET(req: Request) {
   try {
@@ -29,9 +29,14 @@ export async function GET(req: Request) {
         savedAt: bookmarks.createdAt,
         id: questions.id,
         text: questions.text,
+        questionType: questions.questionType,
         options: questions.optionsJson,
         correctIndex: questions.correctIndex,
+        modelAnswer: questions.modelAnswer,
         explanation: questions.explanation,
+        topperTip: questions.topperTip,
+        sourceUrl: questions.sourceUrl,
+        sourceName: questions.sourceName,
         difficulty: questions.difficulty,
         yearTag: questions.yearTag,
         subjectId: questions.subjectId,
@@ -92,5 +97,40 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: err.message }, { status: err.status });
     }
     return NextResponse.json({ error: "Failed to update bookmark" }, { status: 500 });
+  }
+}
+
+const attemptSavedSchema = z.object({
+  questionId: z.coerce.number().int().positive(),
+  isCorrect: z.boolean(),
+});
+
+export async function PATCH(req: Request) {
+  try {
+    const user = await requireUser();
+    const body = await req.json();
+    const parsed = attemptSavedSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json({ error: "Invalid attempt payload" }, { status: 400 });
+    }
+
+    const xpEarned = parsed.data.isCorrect ? 5 : 2;
+    try {
+      await logStudentActivity(user.id, "retry_attempted", String(parsed.data.questionId), {
+        source: "saved_bookmark",
+        isCorrect: parsed.data.isCorrect,
+      });
+      await awardXp(user.id, "saved_reattempt", xpEarned, String(parsed.data.questionId));
+      await applyQualifyingActionForStreak(user.id, "retry_attempted", user.timezone);
+    } catch {
+      // non-blocking
+    }
+
+    return NextResponse.json({ ok: true, xpEarned });
+  } catch (err) {
+    if (err instanceof AuthError) {
+      return NextResponse.json({ error: err.message }, { status: err.status });
+    }
+    return NextResponse.json({ error: "Failed to record saved reattempt" }, { status: 500 });
   }
 }

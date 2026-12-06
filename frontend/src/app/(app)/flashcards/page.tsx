@@ -26,6 +26,7 @@ export default function FlashcardsPage() {
   const [allCards, setAllCards] = useState<FlashcardRow[]>([]);
   const [flipped, setFlipped] = useState(false);
   const [showAllMode, setShowAllMode] = useState(false);
+  const [deckFilter, setDeckFilter] = useState<"all" | "tricks" | "laws" | "mistakes">("all");
   const [offlineUsed, setOfflineUsed] = useState(false);
 
   const [newFront, setNewFront] = useState("");
@@ -63,7 +64,15 @@ export default function FlashcardsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [trackSlug]);
 
-  const activeList = showAllMode ? allCards : dueCards;
+  const baseList = showAllMode ? allCards : dueCards;
+  const activeList = baseList.filter((c) => {
+    if (deckFilter === "all") return true;
+    if (deckFilter === "tricks") {
+      return c.sourceKind === "starter_trick" || c.sourceKind === "starter_formula" || c.sourceKind === "starter_concept";
+    }
+    if (deckFilter === "laws") return c.sourceKind === "starter_law";
+    return c.sourceKind === "wrong_answer" || c.sourceKind === "bookmark" || c.sourceKind === "ai_doubt";
+  });
   const currentCard = activeList[0] || null;
 
   async function gradeCard(quality: 0 | 2 | 4 | 5) {
@@ -176,7 +185,7 @@ export default function FlashcardsPage() {
         </form>
       )}
 
-      <div className="flex items-center justify-between text-xs font-bold">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold">
         <span>
           Due Now: <strong>{dueCards.length}</strong> • Total in {trackSlug.toUpperCase()}:{" "}
           <strong>{allCards.length}</strong>
@@ -191,6 +200,32 @@ export default function FlashcardsPage() {
         >
           {showAllMode ? "Switch to Due Queue" : "Practice All Cards"}
         </button>
+      </div>
+
+      {/* Category Pills */}
+      <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
+        {[
+          { id: "all", label: `All (${baseList.length})` },
+          { id: "tricks", label: "⚡ Tricks & Formulas" },
+          { id: "laws", label: "⚖️ Laws & Sections" },
+          { id: "mistakes", label: "🔁 Mistakes & Saved" },
+        ].map((f) => (
+          <button
+            key={f.id}
+            type="button"
+            onClick={() => {
+              setDeckFilter(f.id as typeof deckFilter);
+              setFlipped(false);
+            }}
+            className={`h-8 px-3 rounded-full text-xs font-bold shrink-0 ${
+              deckFilter === f.id
+                ? "bg-[#7C6CF6] text-white"
+                : "bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700"
+            }`}
+          >
+            {f.label}
+          </button>
+        ))}
       </div>
 
       {loading ? (

@@ -32,6 +32,52 @@ export function getActiveFreeAiProvider():
   return "fallback";
 }
 
+export interface FreeApiGuideItem {
+  envVar: string;
+  name: string;
+  freeTier: string;
+  url: string;
+  supportsImages: boolean;
+  configured: boolean;
+}
+
+export function getFreeApiGuide(): FreeApiGuideItem[] {
+  return [
+    {
+      envVar: "GEMINI_API_KEY",
+      name: "Google AI Studio (Gemini Flash)",
+      freeTier: "Free tier — no credit card required; supports text + photo doubts",
+      url: "https://aistudio.google.com/apikey",
+      supportsImages: true,
+      configured: Boolean(process.env.GEMINI_API_KEY),
+    },
+    {
+      envVar: "GROQ_API_KEY",
+      name: "Groq Cloud (Llama 3.3 70B)",
+      freeTier: "Free developer tier — ultra-fast step-by-step tutoring",
+      url: "https://console.groq.com/keys",
+      supportsImages: false,
+      configured: Boolean(process.env.GROQ_API_KEY),
+    },
+    {
+      envVar: "OPENROUTER_API_KEY",
+      name: "OpenRouter (:free models)",
+      freeTier: "Free tier — use :free models at $0 cost",
+      url: "https://openrouter.ai/keys",
+      supportsImages: false,
+      configured: Boolean(process.env.OPENROUTER_API_KEY),
+    },
+    {
+      envVar: "TAVILY_API_KEY",
+      name: "Tavily Web Search (Optional)",
+      freeTier: "1,000 free real-time searches/month (Wikipedia & official portals work at 0 keys)",
+      url: "https://app.tavily.com/",
+      supportsImages: false,
+      configured: Boolean(process.env.TAVILY_API_KEY),
+    },
+  ];
+}
+
 export function checkAiRateLimit(userId: number): { allowed: boolean; retryAfterSec: number } {
   const key = String(userId);
   const now = Date.now();
@@ -81,7 +127,9 @@ async function callGeminiFree({
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) return "";
 
-  const model = process.env.GEMINI_MODEL || "gemini-2.0-flash";
+  const candidateModels = Array.from(
+    new Set([process.env.GEMINI_MODEL, "gemini-3.5-flash-lite", "gemini-flash-latest"].filter(Boolean) as string[])
+  );
   const img = parseDataUrl(imageBase64);
 
   const contents = messages.map((m, idx) => {
@@ -96,65 +144,82 @@ async function callGeminiFree({
     };
   });
 
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        system_instruction: { parts: [{ text: system }] },
-        contents,
-        generationConfig: { maxOutputTokens: maxTokens },
-      }),
+  for (const model of candidateModels) {
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: AbortSignal.timeout(12_000),
+          body: JSON.stringify({
+            system_instruction: { parts: [{ text: system }] },
+            contents,
+            generationConfig: { maxOutputTokens: maxTokens },
+          }),
+        }
+      );
+      if (!res.ok) continue;
+      const json = (await res.json()) as {
+        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+      };
+      const out =
+        json.candidates?.[0]?.content?.parts
+          ?.map((p) => p.text || "")
+          .join("\n")
+          .trim() || "";
+      if (out) return out;
+    } catch {
+      // try next candidate model
     }
-  );
-  if (!res.ok) return "";
-  const json = (await res.json()) as {
-    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-  };
-  return (
-    json.candidates?.[0]?.content?.parts
-      ?.map((p) => p.text || "")
-      .join("\n")
-      .trim() || ""
-  );
+  }
+  return "";
 }
 
 async function callOpenAiCompatibleFree({
   endpoint,
   apiKey,
-  model,
+  models,
   system,
   messages,
   maxTokens,
 }: {
   endpoint: string;
   apiKey: string;
-  model: string;
+  models: string[];
   system: string;
   messages: ChatMessage[];
   maxTokens: number;
 }): Promise<string> {
-  const res = await fetch(endpoint, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      model,
-      max_tokens: maxTokens,
-      messages: [
-        { role: "system", content: system },
-        ...messages.map((m) => ({ role: m.role, content: m.content })),
-      ],
-    }),
-  });
-  if (!res.ok) return "";
-  const json = (await res.json()) as {
-    choices?: Array<{ message?: { content?: string } }>;
-  };
-  return json.choices?.[0]?.message?.content?.trim() || "";
+  for (const model of models) {
+    try {
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+        },
+        signal: AbortSignal.timeout(12_000),
+        body: JSON.stringify({
+          model,
+          max_tokens: maxTokens,
+          messages: [
+            { role: "system", content: system },
+            ...messages.map((m) => ({ role: m.role, content: m.content })),
+          ],
+        }),
+      });
+      if (!res.ok) continue;
+      const json = (await res.json()) as {
+        choices?: Array<{ message?: { content?: string } }>;
+      };
+      const out = json.choices?.[0]?.message?.content?.trim() || "";
+      if (out) return out;
+    } catch {
+      // try next candidate model
+    }
+  }
+  return "";
 }
 
 /**
@@ -195,7 +260,11 @@ export async function callClaude({
       text = await callOpenAiCompatibleFree({
         endpoint: "https://api.groq.com/openai/v1/chat/completions",
         apiKey: process.env.GROQ_API_KEY,
-        model: process.env.GROQ_MODEL || "llama-3.3-70b-versatile",
+        models: Array.from(
+          new Set(
+            [process.env.GROQ_MODEL, "openai/gpt-oss-120b", "openai/gpt-oss-20b"].filter(Boolean) as string[]
+          )
+        ),
         system,
         messages,
         maxTokens,
@@ -205,7 +274,16 @@ export async function callClaude({
       text = await callOpenAiCompatibleFree({
         endpoint: "https://openrouter.ai/api/v1/chat/completions",
         apiKey: process.env.OPENROUTER_API_KEY,
-        model: process.env.OPENROUTER_MODEL || "meta-llama/llama-3.3-70b-instruct:free",
+        models: Array.from(
+          new Set(
+            [
+              process.env.OPENROUTER_MODEL,
+              "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+              "google/gemma-4-31b-it:free",
+              "nvidia/nemotron-3-ultra-550b-a55b:free",
+            ].filter(Boolean) as string[]
+          )
+        ),
         system,
         messages,
         maxTokens,
