@@ -222,7 +222,7 @@ describe("CMA Syllabus 2022 Single Config", () => {
     );
     expect(deduped).toHaveLength(ALL_STRUCTURED_CMA_QUESTIONS.length);
 
-    const expandedPaperCodes = ["P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8", "P9", "P10", "P11", "P12"];
+    const expandedPaperCodes = ["P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8", "P9", "P10", "P11", "P12", "P13", "P14", "P15", "P16", "P17", "P18", "P19", "P20A", "P20B", "P20C"];
     for (const paperCode of expandedPaperCodes) {
       const paperCfg = CMA_SYLLABUS_2022.find((p) => p.paperCode === paperCode)!;
       const paperQs = ALL_STRUCTURED_CMA_QUESTIONS.filter((q) => q.paper === paperCode);

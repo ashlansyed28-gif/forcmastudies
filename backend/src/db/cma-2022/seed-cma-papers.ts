@@ -15,6 +15,16 @@ import { PAPER_09_QUESTIONS } from "./paper-09";
 import { PAPER_10_QUESTIONS } from "./paper-10";
 import { PAPER_11_QUESTIONS } from "./paper-11";
 import { PAPER_12_QUESTIONS } from "./paper-12";
+import { PAPER_13_QUESTIONS } from "./paper-13";
+import { PAPER_14_QUESTIONS } from "./paper-14";
+import { PAPER_15_QUESTIONS } from "./paper-15";
+import { PAPER_16_QUESTIONS } from "./paper-16";
+import { PAPER_17_QUESTIONS } from "./paper-17";
+import { PAPER_18_QUESTIONS } from "./paper-18";
+import { PAPER_19_QUESTIONS } from "./paper-19";
+import { PAPER_20A_QUESTIONS } from "./paper-20a";
+import { PAPER_20B_QUESTIONS } from "./paper-20b";
+import { PAPER_20C_QUESTIONS } from "./paper-20c";
 import type { StructuredCmaQuestion } from "./types";
 
 export const ALL_STRUCTURED_CMA_QUESTIONS: StructuredCmaQuestion[] = [
@@ -30,6 +40,16 @@ export const ALL_STRUCTURED_CMA_QUESTIONS: StructuredCmaQuestion[] = [
   ...PAPER_10_QUESTIONS,
   ...PAPER_11_QUESTIONS,
   ...PAPER_12_QUESTIONS,
+  ...PAPER_13_QUESTIONS,
+  ...PAPER_14_QUESTIONS,
+  ...PAPER_15_QUESTIONS,
+  ...PAPER_16_QUESTIONS,
+  ...PAPER_17_QUESTIONS,
+  ...PAPER_18_QUESTIONS,
+  ...PAPER_19_QUESTIONS,
+  ...PAPER_20A_QUESTIONS,
+  ...PAPER_20B_QUESTIONS,
+  ...PAPER_20C_QUESTIONS,
 ];
 
 function slugify(input: string): string {
