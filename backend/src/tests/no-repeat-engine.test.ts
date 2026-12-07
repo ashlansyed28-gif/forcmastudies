@@ -216,20 +216,21 @@ describe("CMA Syllabus 2022 Single Config", () => {
     }
   });
 
-  it("All expanded Foundation papers (P1-P4) have >= 50 Qs per chapter, >= 100 Qs per paper, valid schema, and zero duplicates", () => {
+  it("All expanded CMA papers have >= 50 Qs per chapter, >= 100 Qs per paper, valid schema, and zero duplicates", () => {
     const deduped = deduplicateQuestionItems(
       ALL_STRUCTURED_CMA_QUESTIONS.map((q) => ({ text: q.question }))
     );
     expect(deduped).toHaveLength(ALL_STRUCTURED_CMA_QUESTIONS.length);
 
-    for (const paperCode of ["P1", "P2", "P3", "P4"]) {
+    const expandedPaperCodes = ["P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8", "P9", "P10", "P11", "P12"];
+    for (const paperCode of expandedPaperCodes) {
       const paperCfg = CMA_SYLLABUS_2022.find((p) => p.paperCode === paperCode)!;
       const paperQs = ALL_STRUCTURED_CMA_QUESTIONS.filter((q) => q.paper === paperCode);
       expect(paperQs.length).toBeGreaterThanOrEqual(100);
 
       const byChapter = new Map<string, number>();
       for (const q of paperQs) {
-        expect(q.stage).toBe("foundation");
+        expect(q.stage).toBe(paperCfg.stage);
         expect(q.options.length).toBeGreaterThanOrEqual(2);
         expect(q.correctAnswer).toBeGreaterThanOrEqual(0);
         expect(q.correctAnswer).toBeLessThan(q.options.length);
