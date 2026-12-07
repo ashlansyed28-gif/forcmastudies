@@ -21,7 +21,13 @@ export interface TestConfig {
   subjectId?: number;
   topicId?: number;
   difficulty?: string;
+  requestedCount?: number;
   questionCount: number;
+  newCountInSession?: number;
+  revisionCountInSession?: number;
+  fallbackCountInSession?: number;
+  shortfallReason?: string | null;
+  summaryLabel?: string;
   durationMinutes: number;
   perSectionSeconds?: number;
   questionIds?: number[];

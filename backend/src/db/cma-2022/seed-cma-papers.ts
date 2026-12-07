@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray, isNull, like } from "drizzle-orm";
 import { db, questions, subjects, topics, tracks } from "../index";
 import { CMA_SYLLABUS_2022 } from "@/lib/cma-syllabus-2022";
 import { normalizeQuestionFingerprint } from "@/lib/no-repeat-engine";
@@ -162,6 +162,51 @@ export async function seedCma2022Papers(
 
       if (top) {
         topicByKey.set(`${paper.paperCode}::${ch.name}`, top.id);
+      }
+    }
+
+    // Consolidate/remove any legacy placeholder topics (<50 Qs) attached to this Syllabus 2022 subject
+    const canonicalTopicIds = paper.chapters
+      .map((ch) => topicByKey.get(`${paper.paperCode}::${ch.name}`))
+      .filter((id): id is number => typeof id === "number");
+    const primaryTopicId = canonicalTopicIds[0];
+    const primaryChapterName = paper.chapters[0]?.name ?? paper.name;
+
+    if (canonicalTopicIds.length > 0 && primaryTopicId) {
+      const subjectTopics = await db
+        .select({ id: topics.id })
+        .from(topics)
+        .where(eq(topics.subjectId, sub.id));
+      const canonicalSet = new Set(canonicalTopicIds);
+      const shadowTopicIds = subjectTopics
+        .map((t) => t.id)
+        .filter((id) => !canonicalSet.has(id));
+
+      if (shadowTopicIds.length > 0) {
+        // Remove trivial seed-all-subjects placeholder starter questions on shadow topics
+        await db
+          .delete(questions)
+          .where(
+            and(
+              inArray(questions.topicId, shadowTopicIds),
+              isNull(questions.paperCode),
+              like(questions.text, "Which best describes%")
+            )
+          );
+
+        // Migrate any remaining non-placeholder questions to the primary canonical chapter
+        await db
+          .update(questions)
+          .set({
+            topicId: primaryTopicId,
+            stage: paper.stage,
+            paperCode: paper.paperCode,
+            chapter: primaryChapterName,
+          })
+          .where(inArray(questions.topicId, shadowTopicIds));
+
+        // Delete now-empty legacy shadow topics so no 0-1 Q topic appears in UI filters
+        await db.delete(topics).where(inArray(topics.id, shadowTopicIds));
       }
     }
   }

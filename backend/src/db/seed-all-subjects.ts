@@ -889,6 +889,12 @@ async function seedSubjectsForTrack(
 
     if (!subRow) continue;
 
+    // CMA Syllabus 2022 topics and questions (50+ per chapter) are managed by seedCma2022Papers().
+    // Avoid creating redundant 1-question legacy placeholder topics for CMA papers.
+    if (trackSlug === "cma") {
+      continue;
+    }
+
     // Seed topics idempotently for this subject
     const existingTopics = await db
       .select()

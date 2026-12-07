@@ -34,6 +34,8 @@ import {
   Zap,
 } from "lucide-react";
 import { MAX_QUIZ_QUESTIONS, type QuizQuestionItem } from "@/lib/games/quiz-bank";
+import { validateSessionQuestion } from "@/lib/no-repeat-engine";
+import { runOneTimeClientProgressMigration } from "@/lib/client-progress-migration";
 
 export interface QuizSubjectTile {
   id: number;
@@ -53,6 +55,10 @@ export interface QuizDeckSummary {
   topicSlug: string;
   iconKey: "sword" | "compass" | "calculator" | "atom" | "scales" | "cpu";
   playersCount: number;
+  questionCount?: number;
+  requestedCount?: number;
+  summaryLabel?: string;
+  shortfallReason?: string | null;
   questions: QuizQuestionItem[];
 }
 
@@ -295,6 +301,7 @@ export function QuizGameArena({
   }
 
   useEffect(() => {
+    runOneTimeClientProgressMigration();
     loadHub();
   }, [loadHub]);
 
@@ -341,7 +348,24 @@ export function QuizGameArena({
   }, [timeLeft, screen, answerState, activeQuiz, qIndex, muted]);
 
   const startQuiz = useCallback((session: ActiveQuizSession) => {
-    const cappedQuestions = session.questions.slice(0, MAX_QUIZ_QUESTIONS);
+    const validQuestions = (Array.isArray(session.questions) ? session.questions : []).filter(
+      (q, idx) => {
+        const check = validateSessionQuestion({
+          id: typeof q.id === "number" && q.id > 0 ? q.id : idx + 1,
+          prompt: q.prompt,
+          options: q.options,
+          correctIndex: q.correctIndex,
+        });
+        if (!check.valid) {
+          console.warn("[QuizGameArena] Skipping malformed question", {
+            id: q?.id,
+            reason: check.reason,
+          });
+        }
+        return check.valid;
+      }
+    );
+    const cappedQuestions = validQuestions.slice(0, MAX_QUIZ_QUESTIONS);
     if (cappedQuestions.length === 0) return;
 
     setActiveQuiz({ ...session, questions: cappedQuestions });
@@ -478,7 +502,8 @@ export function QuizGameArena({
 
   function advanceQuestion(
     overrideScore = roundScore,
-    overrideCorrect = correctCount
+    overrideCorrect = correctCount,
+    overrideRows: AnswerReviewRow[] = reviewRows
   ) {
     if (!activeQuiz) return;
     const nextIdx = qIndex + 1;
@@ -497,7 +522,7 @@ export function QuizGameArena({
         overrideCorrect,
         activeQuiz.questions.length,
         activeQuiz,
-        reviewRows
+        overrideRows
       );
     }
   }
@@ -533,18 +558,20 @@ export function QuizGameArena({
   function handleSkipQuestion() {
     if (!activeQuiz || answerState !== "idle" || usedSkip) return;
     const currentQ = activeQuiz.questions[qIndex];
+    if (!currentQ) return;
     setUsedSkip(true);
     setCombo(0);
-    setReviewRows((prev) => [
-      ...prev,
+    const nextRows: AnswerReviewRow[] = [
+      ...reviewRows,
       {
         question: currentQ,
         selectedIndex: null,
         status: "skipped",
         pointsAwarded: 0,
       },
-    ]);
-    advanceQuestion(roundScore, correctCount);
+    ];
+    setReviewRows(nextRows);
+    advanceQuestion(roundScore, correctCount, nextRows);
   }
 
   async function handleToggleBookmark(targetQuestionId?: number) {
@@ -803,7 +830,7 @@ export function QuizGameArena({
                   >
                     <div className="h-20 sm:h-24 rounded-2xl bg-[#F4F2FF] flex items-center justify-center relative overflow-hidden">
                       <span className="absolute top-2 right-2 rounded-full bg-white px-2 py-0.5 text-[10px] font-extrabold text-[#5D4CE0] shadow-2xs">
-                        Max {deck.questions.length} Q
+                        {deck.questionCount ?? deck.questions.length} Q
                       </span>
                       {renderDeckEmblem(deck.iconKey)}
                     </div>
@@ -812,9 +839,14 @@ export function QuizGameArena({
                       <h3 className="text-sm font-black text-slate-900 leading-tight line-clamp-1">
                         {deck.title}
                       </h3>
-                      <p className="text-[11px] font-semibold text-slate-400">
-                        {deck.questions.length} Questions
+                      <p className="text-[11px] font-semibold text-slate-500 line-clamp-1">
+                        {deck.summaryLabel ?? `${deck.questions.length} Questions`}
                       </p>
+                      {deck.shortfallReason && (
+                        <p className="text-[10px] font-semibold text-amber-700 line-clamp-2">
+                          {deck.shortfallReason}
+                        </p>
+                      )}
                     </div>
 
                     <div className="flex items-center justify-between pt-0.5">

@@ -18,6 +18,7 @@ import {
   getCmaPapersByStage,
   type CmaStage,
 } from "@/lib/cma-syllabus-2022";
+import { runOneTimeClientProgressMigration } from "@/lib/client-progress-migration";
 
 interface CourseSubject {
   id: number;
@@ -69,10 +70,25 @@ function TestsHubInner() {
     revisionCount: number;
     totalUniquePool: number;
   }>({ newCount: 0, revisionCount: 0, totalUniquePool: 0 });
+  const [sessionPreview, setSessionPreview] = useState<{
+    requestedCount: number;
+    rawRequestedCount: number;
+    actualCount: number;
+    newCountInSession: number;
+    revisionCountInSession: number;
+    fallbackCountInSession: number;
+    shortfallReason: string | null;
+    summaryLabel: string;
+    isGuestLimited?: boolean;
+  } | null>(null);
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
   const [resettingProgress, setResettingProgress] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    runOneTimeClientProgressMigration();
+  }, []);
 
   const stagePapers = getCmaPapersByStage(stage);
   const selectedPaperObj =
@@ -84,6 +100,7 @@ function TestsHubInner() {
     const q = new URLSearchParams({
       track: trackSlug,
       mode: chapter !== "all" ? "chapter" : "mock",
+      requestedCount: String(questionCount),
     });
     if (trackSlug === "cma" && stage !== "all") q.set("stage", stage);
     if (trackSlug === "cma" && paperCode !== "all") q.set("paperCode", paperCode);
@@ -100,8 +117,9 @@ function TestsHubInner() {
         revisionCount: d.revisionCount ?? 0,
         totalUniquePool: d.totalUniquePool ?? 0,
       });
+      setSessionPreview(d.sessionPreview ?? null);
     }
-  }, [trackSlug, stage, paperCode, chapter, subjectId, topicId, difficulty]);
+  }, [trackSlug, stage, paperCode, chapter, subjectId, topicId, difficulty, questionCount]);
 
   useEffect(() => {
     fetch(`/api/courses?track=${trackSlug}`)
@@ -216,6 +234,16 @@ function TestsHubInner() {
                 ({progressCounts.totalUniquePool} total in filter)
               </span>
             </p>
+            {sessionPreview && (
+              <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                Session ready: <strong>{sessionPreview.summaryLabel}</strong>
+              </p>
+            )}
+            {sessionPreview?.shortfallReason && (
+              <p className="text-xs font-semibold text-amber-700 dark:text-amber-300">
+                {sessionPreview.shortfallReason}
+              </p>
+            )}
           </div>
           <div className="flex flex-wrap gap-2">
             <button
@@ -229,9 +257,9 @@ function TestsHubInner() {
                   chapter: trackSlug === "cma" && chapter !== "all" ? chapter : undefined,
                   subjectId: subjectId === "all" ? undefined : Number(subjectId),
                   topicId: topicId === "all" ? undefined : Number(topicId),
-                  questionCount: Math.max(3, Math.min(25, progressCounts.revisionCount || 10)),
+                  questionCount: Math.min(25, progressCounts.revisionCount),
                   durationMinutes: 20,
-                  title: `Revise Mistakes (${progressCounts.revisionCount} Qs)`,
+                  title: `Revise Mistakes (${Math.min(25, progressCounts.revisionCount)} Qs)`,
                 })
               }
               className="min-h-[44px] px-4 rounded-full bg-orange-600 hover:bg-orange-700 disabled:opacity-45 text-white text-xs font-extrabold inline-flex items-center gap-1.5"
@@ -239,29 +267,34 @@ function TestsHubInner() {
               <RotateCcw className="h-3.5 w-3.5" />
               {startingKey === "revise"
                 ? "Starting..."
-                : `Revise Mistakes (${progressCounts.revisionCount})`}
+                : `Revise Mistakes (${Math.min(25, progressCounts.revisionCount)})`}
             </button>
 
-            <button
-              type="button"
-              disabled={startingKey === "full100" || progressCounts.totalUniquePool === 0}
-              onClick={() =>
-                launchTest("full100", {
-                  stage: trackSlug === "cma" && stage !== "all" ? stage : undefined,
-                  paperCode: trackSlug === "cma" && paperCode !== "all" ? paperCode : undefined,
-                  chapter: trackSlug === "cma" && chapter !== "all" ? chapter : undefined,
-                  subjectId: subjectId === "all" ? undefined : Number(subjectId),
-                  topicId: topicId === "all" ? undefined : Number(topicId),
-                  questionCount: Math.max(3, Math.min(100, progressCounts.totalUniquePool || 100)),
-                  durationMinutes: 180,
-                  title: `${trackSlug.toUpperCase()} Full Mock (Up to 100 Qs)`,
-                })
-              }
-              className="min-h-[44px] px-4 rounded-full bg-[#1C1C22] text-white text-xs font-extrabold inline-flex items-center gap-1.5 disabled:opacity-45"
-            >
-              <Play className="h-3.5 w-3.5" />
-              100-Q Full Mock
-            </button>
+            {(() => {
+              const fullMockTarget = Math.min(100, progressCounts.totalUniquePool);
+              return (
+                <button
+                  type="button"
+                  disabled={startingKey === "full100" || fullMockTarget === 0}
+                  onClick={() =>
+                    launchTest("full100", {
+                      stage: trackSlug === "cma" && stage !== "all" ? stage : undefined,
+                      paperCode: trackSlug === "cma" && paperCode !== "all" ? paperCode : undefined,
+                      chapter: trackSlug === "cma" && chapter !== "all" ? chapter : undefined,
+                      subjectId: subjectId === "all" ? undefined : Number(subjectId),
+                      topicId: topicId === "all" ? undefined : Number(topicId),
+                      questionCount: fullMockTarget,
+                      durationMinutes: Math.max(10, Math.round(fullMockTarget * 1.8)),
+                      title: `${trackSlug.toUpperCase()} Full Mock (${fullMockTarget} Qs)`,
+                    })
+                  }
+                  className="min-h-[44px] px-4 rounded-full bg-[#1C1C22] text-white text-xs font-extrabold inline-flex items-center gap-1.5 disabled:opacity-45"
+                >
+                  <Play className="h-3.5 w-3.5" />
+                  {fullMockTarget > 0 ? `${fullMockTarget}-Q Full Mock` : "Full Mock"}
+                </button>
+              );
+            })()}
 
             <button
               type="button"
@@ -281,6 +314,8 @@ function TestsHubInner() {
                 setStage(e.target.value as typeof stage);
                 setPaperCode("all");
                 setChapter("all");
+                setSubjectId("all");
+                setTopicId("all");
               }}
               aria-label="Filter by CMA Stage"
               className="min-h-[44px] rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-xs font-semibold"
@@ -296,6 +331,8 @@ function TestsHubInner() {
               onChange={(e) => {
                 setPaperCode(e.target.value);
                 setChapter("all");
+                setSubjectId("all");
+                setTopicId("all");
               }}
               aria-label="Filter by CMA Paper"
               className="min-h-[44px] rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-xs font-semibold"
@@ -310,7 +347,10 @@ function TestsHubInner() {
 
             <select
               value={chapter}
-              onChange={(e) => setChapter(e.target.value)}
+              onChange={(e) => {
+                setChapter(e.target.value);
+                setTopicId("all");
+              }}
               aria-label="Filter by CMA Chapter"
               className="min-h-[44px] rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-xs font-semibold"
             >
@@ -331,50 +371,61 @@ function TestsHubInner() {
           Subject-Wise Timed Mock Tests ({courseSubjects.length} Subjects)
         </h2>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-          {courseSubjects.map((sub, idx) => (
-            <div
-              key={sub.id}
-              className={`rounded-[26px] p-5 flex flex-col justify-between ${
-                idx % 2 === 0
-                  ? "bg-[#EFEAFE] dark:bg-violet-950/40"
-                  : "bg-[#E5F4EC] dark:bg-emerald-950/40"
-              }`}
-            >
-              <div>
-                <p className="text-[11px] font-bold uppercase text-slate-500 mb-1">
-                  {trackSlug.toUpperCase()} • {sub.topicCount} Topics • {sub.questionCount} Qs
-                </p>
-                <h3 className="text-base font-extrabold">{sub.name} — Full Mock</h3>
-                <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">
-                  20 Questions • 25 Minutes • Server-synced timer
-                </p>
+          {courseSubjects.map((sub, idx) => {
+            const subTargetQ = Math.min(20, sub.questionCount);
+            const subTargetMins = Math.max(5, Math.round(subTargetQ * 1.25));
+            return (
+              <div
+                key={sub.id}
+                className={`rounded-[26px] p-5 flex flex-col justify-between ${
+                  idx % 2 === 0
+                    ? "bg-[#EFEAFE] dark:bg-violet-950/40"
+                    : "bg-[#E5F4EC] dark:bg-emerald-950/40"
+                }`}
+              >
+                <div>
+                  <p className="text-[11px] font-bold uppercase text-slate-500 mb-1">
+                    {trackSlug.toUpperCase()} • {sub.topicCount} Topics • {sub.questionCount} Qs
+                  </p>
+                  <h3 className="text-base font-extrabold">{sub.name} — Mock Test</h3>
+                  <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">
+                    {subTargetQ} Question{subTargetQ === 1 ? "" : "s"} • {subTargetMins} Minutes • Server-synced timer
+                  </p>
+                  {subTargetQ < 20 && subTargetQ > 0 && (
+                    <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 mt-1">
+                      Only {sub.questionCount} questions available for this subject.
+                    </p>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-2 mt-4">
+                  <button
+                    type="button"
+                    disabled={startingKey === `sub-${sub.id}` || subTargetQ === 0}
+                    onClick={() =>
+                      launchTest(`sub-${sub.id}`, {
+                        subjectId: sub.id,
+                        questionCount: subTargetQ,
+                        durationMinutes: subTargetMins,
+                        title: `${sub.name} Mock Test (${subTargetQ} Qs)`,
+                      })
+                    }
+                    className="min-h-[44px] px-4 rounded-full bg-[#7C6CF6] disabled:opacity-45 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                  >
+                    <Play className="h-3.5 w-3.5" />
+                    {startingKey === `sub-${sub.id}`
+                      ? "Starting..."
+                      : `Start ${subTargetQ}-Q Mock`}
+                  </button>
+                  <Link
+                    href={`/courses/${sub.id}?track=${trackSlug}`}
+                    className="min-h-[44px] px-3.5 rounded-full bg-white/85 dark:bg-slate-900 text-xs font-bold inline-flex items-center"
+                  >
+                    View Topics
+                  </Link>
+                </div>
               </div>
-              <div className="flex gap-2 mt-4">
-                <button
-                  type="button"
-                  disabled={startingKey === `sub-${sub.id}`}
-                  onClick={() =>
-                    launchTest(`sub-${sub.id}`, {
-                      subjectId: sub.id,
-                      questionCount: Math.min(20, sub.questionCount || 10),
-                      durationMinutes: 25,
-                      title: `${sub.name} Full Mock Test`,
-                    })
-                  }
-                  className="h-10 px-4 rounded-full bg-[#7C6CF6] text-white text-xs font-bold inline-flex items-center gap-1.5"
-                >
-                  <Play className="h-3.5 w-3.5" />
-                  {startingKey === `sub-${sub.id}` ? "Starting..." : "Start Subject Mock"}
-                </button>
-                <Link
-                  href={`/courses/${sub.id}?track=${trackSlug}`}
-                  className="h-10 px-3.5 rounded-full bg-white/85 dark:bg-slate-900 text-xs font-bold inline-flex items-center"
-                >
-                  View Topics
-                </Link>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </section>
 
@@ -403,33 +454,39 @@ function TestsHubInner() {
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          {importantTopics.map((t) => (
-            <div
-              key={t.id}
-              className="rounded-2xl border border-slate-200 dark:border-slate-800 p-3.5 flex items-center justify-between gap-3"
-            >
-              <div className="min-w-0">
-                <p className="text-[11px] text-slate-400 truncate">{t.subjectName}</p>
-                <p className="text-sm font-bold truncate">{t.name}</p>
-              </div>
-              <button
-                type="button"
-                disabled={startingKey === `top-${t.id}`}
-                onClick={() =>
-                  launchTest(`top-${t.id}`, {
-                    subjectId: t.subjectId,
-                    topicId: t.id,
-                    questionCount: Math.max(3, t.questionCount || 4),
-                    durationMinutes: 8,
-                    title: `${t.name} Topic Test`,
-                  })
-                }
-                className="h-9 px-3 rounded-full bg-[#1C1C22] text-white text-xs font-bold shrink-0"
+          {importantTopics.map((t) => {
+            const topTargetQ = Math.min(25, t.questionCount);
+            return (
+              <div
+                key={t.id}
+                className="rounded-2xl border border-slate-200 dark:border-slate-800 p-3.5 flex items-center justify-between gap-3"
               >
-                {startingKey === `top-${t.id}` ? "..." : "Start"}
-              </button>
-            </div>
-          ))}
+                <div className="min-w-0">
+                  <p className="text-[11px] text-slate-400 truncate">{t.subjectName}</p>
+                  <p className="text-sm font-bold truncate">{t.name}</p>
+                  <p className="text-[11px] font-semibold text-slate-500 mt-0.5">
+                    {topTargetQ} Question{topTargetQ === 1 ? "" : "s"} ({t.questionCount} in pool)
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={startingKey === `top-${t.id}` || topTargetQ === 0}
+                  onClick={() =>
+                    launchTest(`top-${t.id}`, {
+                      subjectId: t.subjectId,
+                      topicId: t.id,
+                      questionCount: topTargetQ,
+                      durationMinutes: Math.max(5, Math.round(topTargetQ * 1.2)),
+                      title: `${t.name} Topic Test (${topTargetQ} Qs)`,
+                    })
+                  }
+                  className="min-h-[44px] px-3.5 rounded-full bg-[#1C1C22] disabled:opacity-45 text-white text-xs font-bold shrink-0"
+                >
+                  {startingKey === `top-${t.id}` ? "..." : `Start (${topTargetQ} Q)`}
+                </button>
+              </div>
+            );
+          })}
         </div>
       </section>
 
@@ -473,6 +530,11 @@ function TestsHubInner() {
                 onChange={(e) => {
                   setSubjectId(e.target.value);
                   setTopicId("all");
+                  if (e.target.value !== "all") {
+                    setStage("all");
+                    setPaperCode("all");
+                    setChapter("all");
+                  }
                 }}
                 className="h-11 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm"
               >
@@ -486,7 +548,12 @@ function TestsHubInner() {
 
               <select
                 value={topicId}
-                onChange={(e) => setTopicId(e.target.value)}
+                onChange={(e) => {
+                  setTopicId(e.target.value);
+                  if (e.target.value !== "all") {
+                    setChapter("all");
+                  }
+                }}
                 className="h-11 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm"
               >
                 <option value="all">All Topics</option>
@@ -544,13 +611,28 @@ function TestsHubInner() {
               </select>
             </div>
 
+            {sessionPreview && (
+              <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 px-3.5 py-2.5 text-xs space-y-1">
+                <p className="font-bold text-slate-800 dark:text-slate-100">
+                  Start Preview: {sessionPreview.summaryLabel}
+                </p>
+                {sessionPreview.shortfallReason && (
+                  <p className="font-semibold text-amber-700 dark:text-amber-300">
+                    {sessionPreview.shortfallReason}
+                  </p>
+                )}
+              </div>
+            )}
+
             <button
               type="submit"
-              disabled={startingKey === "custom"}
-              className="min-h-[44px] px-6 rounded-full bg-[#7C6CF6] text-white text-sm font-bold inline-flex items-center gap-2"
+              disabled={startingKey === "custom" || (sessionPreview ? sessionPreview.actualCount === 0 : false)}
+              className="min-h-[44px] px-6 rounded-full bg-[#7C6CF6] disabled:opacity-45 text-white text-sm font-bold inline-flex items-center gap-2"
             >
               <Play className="h-4 w-4" />
-              {startingKey === "custom" ? "Preparing..." : "Start Custom Test"}
+              {startingKey === "custom"
+                ? "Preparing..."
+                : `Start Custom Test (${sessionPreview ? sessionPreview.actualCount : questionCount} Qs)`}
             </button>
           </form>
         )}

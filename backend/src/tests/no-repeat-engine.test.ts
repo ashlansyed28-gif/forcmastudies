@@ -1,9 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   applyOptionOrder,
+  buildSession,
   computePoolProgressCounts,
   deduplicateQuestionItems,
   selectQuestionsWithHistory,
+  type AttemptMode,
   type QuestionAttemptState,
 } from "../lib/no-repeat-engine";
 import { CMA_SYLLABUS_2022, getCmaPapersByStage } from "../lib/cma-syllabus-2022";
@@ -243,5 +245,178 @@ describe("CMA Syllabus 2022 Single Config", () => {
         expect(byChapter.get(ch.name) ?? 0).toBeGreaterThanOrEqual(50);
       }
     }
+  });
+});
+
+describe("Single Source of Truth buildSession() + Follow-Up Guarantees", () => {
+  it("preview actualCount matches built session questions.length for every mode (mock, bank, game, chapter)", () => {
+    const pool = makePool(30);
+    const history = new Map<number, QuestionAttemptState>();
+    const modes: AttemptMode[] = ["mock", "bank", "game", "chapter"];
+
+    for (const mode of modes) {
+      const preview = buildSession(mode, { trackSlug: "cma", paperCode: "P1" }, 25, {
+        pool,
+        historyByQuestionId: history,
+        seed: "preview",
+      });
+      const started = buildSession(mode, { trackSlug: "cma", paperCode: "P1" }, 25, {
+        pool,
+        historyByQuestionId: history,
+        seed: `attempt-${mode}-1`,
+      });
+
+      expect(preview.actualCount).toBe(25);
+      expect(started.actualCount).toBe(preview.actualCount);
+      expect(started.questions).toHaveLength(started.actualCount);
+      expect(started.shortfallReason).toBeNull();
+    }
+  });
+
+  it("starting 3 consecutive attempts never repeats within a session and serves unseen questions cleanly", () => {
+    const pool = makePool(75);
+    const history = new Map<number, QuestionAttemptState>();
+    const allSeenAcross3: number[] = [];
+
+    for (let attemptIdx = 1; attemptIdx <= 3; attemptIdx++) {
+      const session = buildSession("mock", { trackSlug: "cma" }, 25, {
+        pool,
+        historyByQuestionId: history,
+        seed: `attempt-${attemptIdx}`,
+      });
+
+      expect(session.actualCount).toBe(25);
+      expect(session.questions).toHaveLength(25);
+      expect(new Set(session.selectedIds).size).toBe(25);
+
+      for (const id of session.selectedIds) {
+        expect(allSeenAcross3).not.toContain(id);
+        allSeenAcross3.push(id);
+        history.set(id, {
+          seen: true,
+          correct: 1,
+          wrong: 0,
+          attemptCount: 1,
+          lastAttemptedAt: new Date(Date.now() + attemptIdx * 1000),
+          needsRevision: false,
+        });
+      }
+    }
+
+    expect(allSeenAcross3).toHaveLength(75);
+  });
+
+  it("tops up nearly exhausted pools from mistakes first, then oldest-attempted correct questions, or shows honest smaller count", () => {
+    const pool = makePool(30);
+    const history = new Map<number, QuestionAttemptState>();
+
+    // IDs 1..3 remain unseen; IDs 4..6 are mistakes; IDs 7..30 are seen-correct with staggered timestamps
+    for (let id = 4; id <= 6; id++) {
+      history.set(id, {
+        seen: true,
+        correct: 0,
+        wrong: 2,
+        attemptCount: 2,
+        lastAttemptedAt: new Date(1_700_000_000_000 + id * 10_000),
+        needsRevision: true,
+      });
+    }
+    for (let id = 7; id <= 30; id++) {
+      history.set(id, {
+        seen: true,
+        correct: 1,
+        wrong: 0,
+        attemptCount: 1,
+        // ID 7 is oldest, ID 30 is newest
+        lastAttemptedAt: new Date(1_700_000_000_000 + id * 60_000),
+        needsRevision: false,
+      });
+    }
+
+    // Request 12 when only 3 unseen exist -> must return 12: all 3 unseen + all 3 mistakes + 6 oldest correct (IDs 7..12)
+    const toppedUp = buildSession("mock", { trackSlug: "cma" }, 12, {
+      pool,
+      historyByQuestionId: history,
+      seed: "topup-1",
+    });
+    expect(toppedUp.actualCount).toBe(12);
+    expect(toppedUp.questions).toHaveLength(12);
+    expect(new Set(toppedUp.selectedIds).size).toBe(12);
+    expect(toppedUp.newCountInSession).toBe(3);
+    expect(toppedUp.revisionCountInSession).toBe(3);
+    expect(toppedUp.fallbackCountInSession).toBe(6);
+    expect(toppedUp.shortfallReason).toBeNull();
+    // Verify oldest correct (7..12) were chosen before newer ones (13..30)
+    for (let id = 7; id <= 12; id++) {
+      expect(toppedUp.selectedIds).toContain(id);
+    }
+
+    // Small chapter pool of only 8 questions when 25 requested -> honest count = 8 + shortfallReason
+    const smallPool = makePool(8);
+    const honest = buildSession("chapter", { trackSlug: "bcom" }, 25, {
+      pool: smallPool,
+      historyByQuestionId: new Map(),
+      seed: "small-1",
+    });
+    expect(honest.requestedCount).toBe(25);
+    expect(honest.actualCount).toBe(8);
+    expect(honest.questions).toHaveLength(8);
+    expect(honest.shortfallReason).toContain("Only 8 questions available");
+  });
+
+  it("restores the full pool cleanly after progress reset", () => {
+    const pool = makePool(25);
+    const history = new Map<number, QuestionAttemptState>();
+    for (const q of pool) {
+      history.set(q.id, {
+        seen: true,
+        correct: 1,
+        wrong: 0,
+        attemptCount: 1,
+        lastAttemptedAt: new Date(),
+        needsRevision: false,
+      });
+    }
+
+    const beforeReset = buildSession("mock", { trackSlug: "cma" }, 25, {
+      pool,
+      historyByQuestionId: history,
+      seed: "before",
+    });
+    expect(beforeReset.newCountInPool).toBe(0);
+
+    // Simulate Reset Progress
+    history.clear();
+    const afterReset = buildSession("mock", { trackSlug: "cma" }, 25, {
+      pool,
+      historyByQuestionId: history,
+      seed: "after",
+    });
+    expect(afterReset.newCountInPool).toBe(25);
+    expect(afterReset.newCountInSession).toBe(25);
+    expect(afterReset.fallbackCountInSession).toBe(0);
+    expect(afterReset.actualCount).toBe(25);
+  });
+
+  it("skips malformed questions (missing options / invalid correctIndex / empty text) with console.warn instead of crashing", () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const mixedPool = [
+      ...makePool(5),
+      { id: 101, text: "   ", optionsJson: ["A", "B"], correctIndex: 0 },
+      { id: 102, text: "Only one option", optionsJson: ["A"], correctIndex: 0 },
+      { id: 103, text: "Bad index", optionsJson: ["A", "B", "C", "D"], correctIndex: 9 },
+      { id: 0, text: "Bad id", optionsJson: ["A", "B"], correctIndex: 0 },
+    ];
+
+    const session = buildSession("mock", { trackSlug: "cma" }, 10, {
+      pool: mixedPool,
+      historyByQuestionId: new Map(),
+      seed: "warn-check",
+    });
+
+    expect(session.actualCount).toBe(5);
+    expect(session.invalidSkippedCount).toBe(4);
+    expect(warnSpy).toHaveBeenCalledTimes(4);
+    warnSpy.mockRestore();
   });
 });

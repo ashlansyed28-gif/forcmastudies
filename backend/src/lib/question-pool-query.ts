@@ -30,10 +30,14 @@ export async function queryFilteredQuestionPool(filters: PoolFilterParams) {
     eq(questions.isOutdated, false),
   ];
 
-  if (filters.subjectId && Number.isFinite(filters.subjectId)) {
+  const hasSpecificPaper = Boolean(filters.paperCode && filters.paperCode !== "all");
+  const hasSpecificChapter = Boolean(filters.chapter && filters.chapter !== "all");
+
+  // Avoid conflicting double-filters when an explicit paperCode/chapter filter is active
+  if (!hasSpecificPaper && filters.subjectId && Number.isFinite(filters.subjectId)) {
     conditions.push(eq(questions.subjectId, filters.subjectId));
   }
-  if (filters.topicId && Number.isFinite(filters.topicId)) {
+  if (!hasSpecificChapter && filters.topicId && Number.isFinite(filters.topicId)) {
     conditions.push(eq(questions.topicId, filters.topicId));
   }
   if (filters.difficulty && filters.difficulty !== "all") {

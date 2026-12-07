@@ -3,19 +3,22 @@ import { z } from "zod";
 import { getCurrentUser, readGuestToken } from "@/lib/auth/session";
 import { resolveStrictCourse } from "@/lib/course-scope";
 import { CMA_SYLLABUS_2022 } from "@/lib/cma-syllabus-2022";
+import { type AttemptMode } from "@/lib/no-repeat-engine";
 import {
-  computePoolProgressCounts,
-  deduplicateQuestionItems,
-} from "@/lib/no-repeat-engine";
-import {
-  loadUserQuestionHistory,
   recordQuestionOutcomes,
   resetUserQuestionProgress,
   type PersistedAttemptMode,
 } from "@/lib/question-history";
-import { queryFilteredQuestionPool } from "@/lib/question-pool-query";
+import { buildServerSession, resolveHistoryMode } from "@/lib/session-builder";
 
-function normalizeMode(raw: string | null | undefined): PersistedAttemptMode {
+function normalizeMode(raw: string | null | undefined): AttemptMode {
+  if (raw === "bank" || raw === "game" || raw === "chapter" || raw === "revise_mistakes") {
+    return raw;
+  }
+  return "mock";
+}
+
+function normalizePersistedMode(raw: string | null | undefined): PersistedAttemptMode {
   if (raw === "bank" || raw === "game" || raw === "chapter") return raw;
   return "mock";
 }
@@ -28,35 +31,65 @@ export async function GET(req: Request) {
     const strictCourse = await resolveStrictCourse(user, url.searchParams.get("track"));
     const trackSlug = strictCourse?.trackSlug || "cma";
     const mode = normalizeMode(url.searchParams.get("mode"));
+    const historyModeParam = url.searchParams.get("historyMode");
+    const historyMode = historyModeParam
+      ? normalizePersistedMode(historyModeParam)
+      : resolveHistoryMode(mode);
 
-    const { rows } = await queryFilteredQuestionPool({
-      trackSlug,
-      stage: url.searchParams.get("stage"),
-      paperCode: url.searchParams.get("paperCode"),
-      chapter: url.searchParams.get("chapter"),
-      subjectId: url.searchParams.get("subjectId")
-        ? Number(url.searchParams.get("subjectId"))
-        : null,
-      topicId: url.searchParams.get("topicId")
-        ? Number(url.searchParams.get("topicId"))
-        : null,
-      difficulty: url.searchParams.get("difficulty"),
-    });
+    const rawRequested = Number(url.searchParams.get("requestedCount") || 20);
+    const safeRequested = Number.isFinite(rawRequested) ? Math.max(1, Math.min(200, Math.floor(rawRequested))) : 20;
+    const isTestMode = mode === "mock" || mode === "chapter" || mode === "revise_mistakes";
+    const effectiveRequestedCount = !user && isTestMode ? Math.min(safeRequested, 5) : safeRequested;
 
-    const uniquePool = deduplicateQuestionItems(rows);
-    const historyMap = await loadUserQuestionHistory({
+    const { session } = await buildServerSession({
+      mode,
+      historyMode,
+      filters: {
+        trackSlug,
+        stage: url.searchParams.get("stage"),
+        paperCode: url.searchParams.get("paperCode"),
+        chapter: url.searchParams.get("chapter"),
+        subjectId: url.searchParams.get("subjectId")
+          ? Number(url.searchParams.get("subjectId"))
+          : null,
+        topicId: url.searchParams.get("topicId")
+          ? Number(url.searchParams.get("topicId"))
+          : null,
+        difficulty: url.searchParams.get("difficulty"),
+      },
+      requestedCount: effectiveRequestedCount,
       userId: user?.id ?? null,
       guestToken,
-      mode,
-      questionIds: uniquePool.map((q) => q.id),
+      seed: "preview",
     });
 
-    const counts = computePoolProgressCounts(uniquePool, historyMap);
+    const isGuestLimited = Boolean(!user && isTestMode && safeRequested > 5);
+    const shortfallReason =
+      isGuestLimited && !session.shortfallReason
+        ? `Guest preview is limited to ${session.actualCount} questions. Sign up free for full ${safeRequested}-question tests.`
+        : session.shortfallReason;
 
     return NextResponse.json({
       trackSlug,
       mode,
-      ...counts,
+      historyMode,
+      totalUniquePool: session.totalUniquePool,
+      newCount: session.newCountInPool,
+      revisionCount: session.revisionCountInPool,
+      masteredCount: session.masteredCountInPool,
+      sessionPreview: {
+        requestedCount: effectiveRequestedCount,
+        rawRequestedCount: safeRequested,
+        actualCount: session.actualCount,
+        newCountInSession: session.newCountInSession,
+        revisionCountInSession: session.revisionCountInSession,
+        fallbackCountInSession: session.fallbackCountInSession,
+        shortfallReason,
+        summaryLabel: session.summaryLabel,
+        invalidSkippedCount: session.invalidSkippedCount,
+        cycleResetTriggered: session.cycleResetTriggered,
+        isGuestLimited,
+      },
       syllabus: trackSlug === "cma" ? CMA_SYLLABUS_2022 : [],
     });
   } catch (err) {
@@ -108,7 +141,7 @@ export async function DELETE(req: Request) {
     const guestToken = user ? null : await readGuestToken();
     const url = new URL(req.url);
     const modeParam = url.searchParams.get("mode");
-    const mode = modeParam && modeParam !== "all" ? normalizeMode(modeParam) : undefined;
+    const mode = modeParam && modeParam !== "all" ? normalizePersistedMode(modeParam) : undefined;
 
     const resetCount = await resetUserQuestionProgress({
       userId: user?.id ?? null,

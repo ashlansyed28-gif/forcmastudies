@@ -31,13 +31,12 @@ import {
 } from "@/lib/games/quiz-bank";
 import { CMA_SYLLABUS_2022, findCmaPaperByCodeOrSubject } from "@/lib/cma-syllabus-2022";
 import {
+  buildSession,
   computePoolProgressCounts,
   deduplicateQuestionItems,
-  selectQuestionsWithHistory,
 } from "@/lib/no-repeat-engine";
 import {
   loadUserQuestionHistory,
-  markQuestionsDealt,
   recordQuestionOutcomes,
 } from "@/lib/question-history";
 
@@ -216,47 +215,120 @@ export async function GET(req: Request) {
     });
 
     const mappedDbQuestions = uniqueDbRows.map(toQuizItem);
-    const dealtGameIds = new Set<number>();
+
+    interface BuiltDeckMeta {
+      questions: QuizQuestionItem[];
+      requestedCount: number;
+      actualCount: number;
+      newCountInSession: number;
+      revisionCountInSession: number;
+      fallbackCountInSession: number;
+      shortfallReason: string | null;
+      summaryLabel: string;
+    }
 
     const pickNoRepeatDeck = (
       pool: Array<(typeof uniqueDbRows)[number]>,
       fallback: QuizQuestionItem[],
       deckSeed: string,
       deckMode: "game" | "revise_mistakes" = "game"
-    ): QuizQuestionItem[] => {
+    ): BuiltDeckMeta => {
       if (pool.length === 0) {
-        return deckMode === "revise_mistakes"
-          ? []
-          : buildFiveQuestionDeck([], fallback, { seed: deckSeed, shuffle: true });
+        if (deckMode === "revise_mistakes") {
+          return {
+            questions: [],
+            requestedCount: MAX_QUIZ_QUESTIONS,
+            actualCount: 0,
+            newCountInSession: 0,
+            revisionCountInSession: 0,
+            fallbackCountInSession: 0,
+            shortfallReason: "No mistaken questions to revise in games yet.",
+            summaryLabel: "0 questions",
+          };
+        }
+        const builtFallback = buildFiveQuestionDeck([], fallback, { seed: deckSeed, shuffle: true });
+        return {
+          questions: builtFallback,
+          requestedCount: MAX_QUIZ_QUESTIONS,
+          actualCount: builtFallback.length,
+          newCountInSession: builtFallback.length,
+          revisionCountInSession: 0,
+          fallbackCountInSession: 0,
+          shortfallReason:
+            builtFallback.length < MAX_QUIZ_QUESTIONS
+              ? `Only ${builtFallback.length} questions available for this deck.`
+              : null,
+          summaryLabel: `${builtFallback.length} question${builtFallback.length === 1 ? "" : "s"}`,
+        };
       }
-      const sel = selectQuestionsWithHistory({
-        pool: pool.map((p) => ({
-          ...p,
-          optionsJson: Array.isArray(p.options) ? p.options : [],
-        })),
-        historyByQuestionId: historyMap,
-        count: MAX_QUIZ_QUESTIONS,
-        mode: deckMode,
-        seed: deckSeed,
-      });
-      for (const q of sel.selected) dealtGameIds.add(q.id);
-      const selectedItems = sel.selected.map((q) => {
-        const perm = sel.optionOrders[q.id];
+
+      const built = buildSession(
+        deckMode,
+        {
+          trackSlug: activeTrackSlug,
+          stage: stageParam,
+          paperCode: paperCodeParam,
+          chapter: chapterParam,
+        },
+        MAX_QUIZ_QUESTIONS,
+        {
+          pool: pool.map((p) => ({
+            ...p,
+            optionsJson: Array.isArray(p.options) ? p.options : [],
+          })),
+          historyByQuestionId: historyMap,
+          seed: deckSeed,
+        }
+      );
+
+      const selectedItems = built.selected.map((q) => {
+        const perm = built.optionOrders[q.id];
         const base = toQuizItem(q);
         return perm
           ? { ...base, options: perm.options, correctIndex: perm.correctIndex }
           : base;
       });
+
       if (deckMode === "revise_mistakes" || selectedItems.length >= MAX_QUIZ_QUESTIONS) {
-        return selectedItems;
+        return {
+          questions: selectedItems,
+          requestedCount: built.requestedCount,
+          actualCount: selectedItems.length,
+          newCountInSession: built.newCountInSession,
+          revisionCountInSession: built.revisionCountInSession,
+          fallbackCountInSession: built.fallbackCountInSession,
+          shortfallReason: built.shortfallReason,
+          summaryLabel: built.summaryLabel,
+        };
       }
-      return buildFiveQuestionDeck(selectedItems, fallback, {
+
+      const finalQuestions = buildFiveQuestionDeck(selectedItems, fallback, {
         seed: `${deckSeed}:fill`,
         shuffle: false,
       });
+      const fallbackExtras = Math.max(0, finalQuestions.length - selectedItems.length);
+      return {
+        questions: finalQuestions,
+        requestedCount: built.requestedCount,
+        actualCount: finalQuestions.length,
+        newCountInSession: built.newCountInSession + fallbackExtras,
+        revisionCountInSession: built.revisionCountInSession,
+        fallbackCountInSession: built.fallbackCountInSession,
+        shortfallReason:
+          finalQuestions.length < MAX_QUIZ_QUESTIONS
+            ? `Only ${finalQuestions.length} questions available for this selection.`
+            : null,
+        summaryLabel: `${finalQuestions.length} question${finalQuestions.length === 1 ? "" : "s"}${
+          built.newCountInSession + fallbackExtras > 0 || built.revisionCountInSession > 0
+            ? ` (${built.newCountInSession + fallbackExtras} new${
+                built.revisionCountInSession > 0 ? ` + ${built.revisionCountInSession} revision` : ""
+              })`
+            : ""
+        }`,
+      };
     };
 
-    // Group DB questions by subjectId so every subject tile can launch a non-repeating 5-Q Sprint
+    // Group DB questions by subjectId so every subject tile can launch a non-repeating Sprint
     const rowsBySubject = new Map<number, Array<(typeof uniqueDbRows)[number]>>();
     for (const row of uniqueDbRows) {
       const list = rowsBySubject.get(row.subjectId) || [];
@@ -274,7 +346,7 @@ export async function GET(req: Request) {
         q.subjectName.toLowerCase().includes(s.name.toLowerCase()) ||
         s.name.toLowerCase().includes(q.subjectName.toLowerCase())
       );
-      const deckQuestions = pickNoRepeatDeck(
+      const deckBuilt = pickNoRepeatDeck(
         subjDb,
         sameKeywords.length > 0 ? sameKeywords : trackFallbackPool,
         `${seed}:subj:${s.id}`
@@ -284,19 +356,23 @@ export async function GET(req: Request) {
         slug: `subject-${s.slug}`,
         name: s.name,
         semester: s.semester,
-        questionCount: deckQuestions.length,
+        questionCount: deckBuilt.actualCount,
+        requestedCount: deckBuilt.requestedCount,
+        summaryLabel: deckBuilt.summaryLabel,
+        shortfallReason: deckBuilt.shortfallReason,
         dbQuestionCount: subjDb.length,
-        questions: deckQuestions,
+        questions: deckBuilt.questions,
       };
     });
 
-    // Build curated + DB enriched game mode decks (strictly <= 5 questions per deck, no repeats)
+    // Build curated + DB enriched game mode decks via single buildSession engine
     const decks = CURATED_QUIZ_DECKS.filter((d) => d.track === activeTrackSlug).map((deck) => {
       const matchingDb = uniqueDbRows.filter((q) =>
         deck.subjectMatchKeywords.some((kw) =>
           q.subjectName.toLowerCase().includes(kw.toLowerCase())
         )
       );
+      const builtDeck = pickNoRepeatDeck(matchingDb, deck.questions, `${seed}:deck:${deck.slug}`);
       return {
         slug: deck.slug,
         track: deck.track,
@@ -305,50 +381,55 @@ export async function GET(req: Request) {
         topicSlug: deck.topicSlug,
         iconKey: deck.iconKey,
         playersCount: deck.playersCount,
-        questions: pickNoRepeatDeck(matchingDb, deck.questions, `${seed}:deck:${deck.slug}`),
+        questionCount: builtDeck.actualCount,
+        requestedCount: builtDeck.requestedCount,
+        summaryLabel: builtDeck.summaryLabel,
+        shortfallReason: builtDeck.shortfallReason,
+        questions: builtDeck.questions,
       };
     });
 
     // Dedicated "Revise Mistakes" deck when user has previous mistakes in Game mode
-    const mistakeQuestions = pickNoRepeatDeck(
+    const mistakeBuilt = pickNoRepeatDeck(
       uniqueDbRows,
       [],
       `${seed}:revise`,
       "revise_mistakes"
     );
-    if (mistakeQuestions.length > 0) {
+    if (mistakeBuilt.questions.length > 0) {
       decks.unshift({
         slug: `${activeTrackSlug}-revise-mistakes`,
         track: activeTrackSlug,
         title: `Revise Mistakes (${gameProgress.revisionCount})`,
-        subtitle: `Priority Wrong Answers • ${mistakeQuestions.length} Questions`,
-        topicSlug: mistakeQuestions[0]?.topicSlug || "",
+        subtitle: `Priority Wrong Answers • ${mistakeBuilt.summaryLabel}`,
+        topicSlug: mistakeBuilt.questions[0]?.topicSlug || "",
         iconKey: "compass",
         playersCount: gameProgress.revisionCount,
-        questions: mistakeQuestions,
+        questionCount: mistakeBuilt.actualCount,
+        requestedCount: mistakeBuilt.requestedCount,
+        summaryLabel: mistakeBuilt.summaryLabel,
+        shortfallReason: mistakeBuilt.shortfallReason,
+        questions: mistakeBuilt.questions,
       });
     }
 
-    // Dedicated "Daily Mixed Topper 5" using No-Repeat Engine
+    // Dedicated "Daily Mixed Topper" using No-Repeat Engine
     if (mappedDbQuestions.length > 0) {
+      const topperBuilt = pickNoRepeatDeck(uniqueDbRows, trackFallbackPool, `${seed}:topper`);
       decks.unshift({
         slug: `${activeTrackSlug}-topper-mixed-5`,
         track: activeTrackSlug,
-        title: `${activeTrackSlug.toUpperCase()} No-Repeat 5`,
+        title: `${activeTrackSlug.toUpperCase()} No-Repeat ${topperBuilt.actualCount}`,
         subtitle: `${gameProgress.newCount} New / ${gameProgress.revisionCount} Revision`,
         topicSlug: mappedDbQuestions[0]?.topicSlug || "",
         iconKey: "sword",
         playersCount: 3180,
-        questions: pickNoRepeatDeck(uniqueDbRows, trackFallbackPool, `${seed}:topper`),
+        questionCount: topperBuilt.actualCount,
+        requestedCount: topperBuilt.requestedCount,
+        summaryLabel: topperBuilt.summaryLabel,
+        shortfallReason: topperBuilt.shortfallReason,
+        questions: topperBuilt.questions,
       });
-    }
-
-    if (dealtGameIds.size > 0) {
-      await markQuestionsDealt({
-        userId: user.id,
-        mode: "game",
-        pickedQuestionIds: Array.from(dealtGameIds),
-      }).catch(() => {});
     }
 
     const requestedSubjectQuiz = requestedSubjectId

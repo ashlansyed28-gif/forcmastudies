@@ -51,6 +51,7 @@ export default function TestRunnerPage({
   const [error, setError] = useState<string | null>(null);
 
   const lastQuestionSwitchRef = useRef<number>(Date.now());
+  const deadlineMsRef = useRef<number | null>(null);
   const autoSubmittedRef = useRef(false);
 
   useEffect(() => {
@@ -65,21 +66,38 @@ export default function TestRunnerPage({
           router.replace(`/tests/${attemptId}/result`);
           return;
         }
+        const safeQuestions = (Array.isArray(data.questions) ? data.questions : []).filter(
+          (q: TestQuestion) => {
+            const valid =
+              Boolean(q) &&
+              typeof q.questionId === "number" &&
+              typeof q.text === "string" &&
+              q.text.trim().length > 0 &&
+              Array.isArray(q.options) &&
+              q.options.length >= 2;
+            if (!valid) {
+              console.warn("[TestRunner] Skipping malformed question", q);
+            }
+            return valid;
+          }
+        );
+        const serverLeftSec = Math.max(0, Number(data.remainingSeconds ?? 0));
+        deadlineMsRef.current = Date.now() + serverLeftSec * 1000;
         setAttempt(data.attempt);
-        setQuestions(data.questions || []);
-        setRemainingSeconds(data.remainingSeconds ?? 0);
+        setQuestions(safeQuestions);
+        setRemainingSeconds(serverLeftSec);
         lastQuestionSwitchRef.current = Date.now();
       })
       .catch(() => setError("Network error loading test."));
   }, [attemptId, router]);
 
-  // Countdown tick based on server endsAt timestamp so tab throttling cannot drift
+  // Countdown tick anchored to server remainingSeconds so client clock skew never ends the test early
   useEffect(() => {
-    if (!attempt) return;
-    const endsMs = new Date(attempt.endsAt).getTime();
+    if (!attempt || deadlineMsRef.current === null) return;
+    const deadlineMs = deadlineMsRef.current;
 
     const interval = setInterval(() => {
-      const left = Math.max(0, Math.floor((endsMs - Date.now()) / 1000));
+      const left = Math.max(0, Math.floor((deadlineMs - Date.now()) / 1000));
       setRemainingSeconds(left);
       setSectionElapsed((s) => s + 1);
 
@@ -153,7 +171,7 @@ export default function TestRunnerPage({
 
   if (error) {
     return (
-      <div className="min-h-screen flex items-center justify-center p-4">
+      <div className="min-h-[100dvh] flex items-center justify-center p-4">
         <div className="max-w-md rounded-2xl border border-red-200 bg-red-50 p-6 text-center text-red-700">
           {error}
         </div>
@@ -162,7 +180,7 @@ export default function TestRunnerPage({
   }
 
   if (!attempt || questions.length === 0) {
-    return <div className="min-h-screen flex items-center justify-center text-sm">Loading test...</div>;
+    return <div className="min-h-[100dvh] flex items-center justify-center text-sm">Loading test...</div>;
   }
 
   const currentQ = questions[currentIndex];
@@ -171,10 +189,10 @@ export default function TestRunnerPage({
   const urgent = remainingSeconds <= 60;
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col">
+    <div className="min-h-[100dvh] bg-slate-50 dark:bg-slate-950 flex flex-col overflow-x-clip pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
       {/* Top Bar with Server Timer */}
-      <header className="sticky top-0 z-20 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-3">
-        <div className="mx-auto max-w-5xl flex items-center justify-between gap-3">
+      <header className="sticky top-0 z-20 pt-[env(safe-area-inset-top)] border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 sm:px-4 py-2.5">
+        <div className="mx-auto max-w-5xl flex items-center justify-between gap-2 sm:gap-3">
           <div className="min-w-0">
             <h1 className="font-bold text-sm sm:text-base truncate">{attempt.title}</h1>
             <p className="text-xs text-slate-500">
@@ -182,7 +200,7 @@ export default function TestRunnerPage({
             </p>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={() => {
@@ -194,7 +212,7 @@ export default function TestRunnerPage({
                 }
               }}
               aria-label="Toggle Exam Fullscreen"
-              className="hidden sm:inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700"
+              className="hidden sm:inline-flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700"
             >
               <Maximize2 className="h-4 w-4" />
             </button>
@@ -204,7 +222,7 @@ export default function TestRunnerPage({
               </span>
             )}
             <span
-              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-sm font-extrabold tabular-nums ${
+              className={`min-h-[44px] inline-flex items-center gap-1.5 rounded-xl px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm font-extrabold tabular-nums ${
                 urgent
                   ? "bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300"
                   : "bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300"
@@ -216,7 +234,7 @@ export default function TestRunnerPage({
             <button
               type="button"
               onClick={() => setConfirmOpen(true)}
-              className="h-10 px-3.5 rounded-xl bg-green-600 hover:bg-green-700 text-white text-xs sm:text-sm font-bold"
+              className="min-h-[44px] px-3.5 rounded-xl bg-green-600 hover:bg-green-700 text-white text-xs sm:text-sm font-bold"
             >
               Submit
             </button>
@@ -241,14 +259,19 @@ export default function TestRunnerPage({
                   <button
                     type="button"
                     onClick={() => toggleBookmark(currentQ.questionId)}
-                    aria-label="Bookmark question"
-                    className="h-9 w-9 inline-flex items-center justify-center rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
+                    aria-label="Save question"
+                    className={`min-h-[44px] px-3 inline-flex items-center gap-1 rounded-lg text-xs font-semibold border ${
+                      currentQ.isBookmarked
+                        ? "border-amber-300 bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:border-amber-800 dark:text-amber-200"
+                        : "border-slate-200 dark:border-slate-700 text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    }`}
                   >
                     <Star
-                      className={`h-4 w-4 ${
+                      className={`h-3.5 w-3.5 ${
                         currentQ.isBookmarked ? "fill-amber-400 text-amber-400" : "text-slate-400"
                       }`}
                     />
+                    {currentQ.isBookmarked ? "Saved" : "Save"}
                   </button>
                 )}
                 <button
@@ -256,7 +279,7 @@ export default function TestRunnerPage({
                   onClick={() =>
                     persistAnswer(currentQ, { isMarkedReview: !currentQ.isMarkedReview })
                   }
-                  className={`h-9 px-2.5 inline-flex items-center gap-1 rounded-lg text-xs font-semibold border ${
+                  className={`min-h-[44px] px-3 inline-flex items-center gap-1 rounded-lg text-xs font-semibold border ${
                     currentQ.isMarkedReview
                       ? "border-purple-500 bg-purple-50 text-purple-700 dark:bg-purple-950/50 dark:text-purple-300"
                       : "border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"
@@ -356,7 +379,7 @@ export default function TestRunnerPage({
                     setSectionElapsed(0);
                     lastQuestionSwitchRef.current = Date.now();
                   }}
-                  className={`h-10 rounded-xl border text-xs font-bold relative ${color} ${
+                  className={`min-h-[44px] rounded-xl border text-xs font-bold relative ${color} ${
                     isCurrent ? "ring-2 ring-blue-600 ring-offset-1" : ""
                   }`}
                 >
@@ -386,8 +409,8 @@ export default function TestRunnerPage({
 
       {/* Confirm Submit Modal */}
       {confirmOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-          <div className="w-full max-w-sm rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 overflow-y-auto">
+          <div className="w-full max-w-sm max-h-[90dvh] overflow-y-auto scroll-touch rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6">
             <h2 className="text-lg font-bold mb-2">Submit Mock Test?</h2>
             <p className="text-sm text-slate-600 dark:text-slate-400 mb-5">
               You answered <strong>{answeredCount}</strong> out of{" "}

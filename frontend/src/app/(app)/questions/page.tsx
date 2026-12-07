@@ -22,6 +22,7 @@ import {
   getCmaPapersByStage,
   type CmaStage,
 } from "@/lib/cma-syllabus-2022";
+import { runOneTimeClientProgressMigration } from "@/lib/client-progress-migration";
 
 interface QuestionItem {
   id: number;
@@ -91,7 +92,17 @@ function QuestionBankInner() {
     revisionCount: number;
     totalUniquePool: number;
   }>({ newCount: 0, revisionCount: 0, totalUniquePool: 0 });
+  const [sessionSummary, setSessionSummary] = useState<{
+    requestedCount: number;
+    actualCount: number;
+    shortfallReason: string | null;
+    summaryLabel: string;
+  } | null>(null);
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
+
+  useEffect(() => {
+    runOneTimeClientProgressMigration();
+  }, []);
   const [resetting, setResetting] = useState(false);
   const [revealed, setRevealed] = useState<Record<number, boolean>>({});
   const [chosenOpt, setChosenOpt] = useState<Record<number, number | null>>({});
@@ -140,6 +151,7 @@ function QuestionBankInner() {
     if (d.progress) {
       setProgressCounts(d.progress);
     }
+    setSessionSummary(d.sessionSummary ?? null);
     if (d.cycleResetTriggered) {
       setSyncNotice("Completed full question cycle! Correctly answered items reset; mistakes remain prioritized.");
       setTimeout(() => setSyncNotice(null), 4000);
@@ -284,6 +296,11 @@ function QuestionBankInner() {
           <span className="rounded-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-extrabold">
             {progressCounts.newCount} new / {progressCounts.revisionCount} revision
           </span>
+          {sessionSummary && (
+            <span className="rounded-full bg-[#EFEAFE]/70 dark:bg-violet-950/50 text-[#5B4CE0] dark:text-violet-200 px-3 py-1.5 text-xs font-bold">
+              Showing {sessionSummary.summaryLabel}
+            </span>
+          )}
         </div>
 
         <div className="flex flex-wrap rounded-2xl sm:rounded-full border border-slate-200 dark:border-slate-700 p-1 bg-white dark:bg-slate-900 gap-1">
@@ -320,6 +337,8 @@ function QuestionBankInner() {
               setStage(e.target.value as typeof stage);
               setPaperCode("all");
               setChapter("all");
+              setSubjectId("all");
+              setTopicId("all");
               setPage(1);
             }}
             aria-label="Filter Bank by CMA Stage"
@@ -336,6 +355,8 @@ function QuestionBankInner() {
             onChange={(e) => {
               setPaperCode(e.target.value);
               setChapter("all");
+              setSubjectId("all");
+              setTopicId("all");
               setPage(1);
             }}
             aria-label="Filter Bank by CMA Paper"
@@ -353,6 +374,7 @@ function QuestionBankInner() {
             value={chapter}
             onChange={(e) => {
               setChapter(e.target.value);
+              setTopicId("all");
               setPage(1);
             }}
             aria-label="Filter Bank by CMA Chapter"
@@ -365,6 +387,12 @@ function QuestionBankInner() {
               </option>
             ))}
           </select>
+        </div>
+      )}
+
+      {sessionSummary?.shortfallReason && (
+        <div className="rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 px-4 py-2.5 text-xs font-bold text-amber-800 dark:text-amber-200">
+          {sessionSummary.shortfallReason}
         </div>
       )}
 
@@ -404,6 +432,9 @@ function QuestionBankInner() {
               onClick={() => {
                 setSubjectId(String(sub.id));
                 setTopicId("all");
+                setStage("all");
+                setPaperCode("all");
+                setChapter("all");
                 setPage(1);
               }}
               className={`text-left rounded-2xl p-3.5 border ${

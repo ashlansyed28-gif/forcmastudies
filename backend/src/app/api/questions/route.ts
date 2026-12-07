@@ -5,9 +5,10 @@ import { getCurrentUser, readGuestToken } from "@/lib/auth/session";
 import { resolveStrictCourse } from "@/lib/course-scope";
 import { CMA_SYLLABUS_2022 } from "@/lib/cma-syllabus-2022";
 import {
+  buildSession,
   computePoolProgressCounts,
   deduplicateQuestionItems,
-  selectQuestionsWithHistory,
+  filterValidQuestions,
 } from "@/lib/no-repeat-engine";
 import {
   loadUserQuestionHistory,
@@ -36,7 +37,8 @@ export async function GET(req: Request) {
     const view = url.searchParams.get("view") || "no_repeat"; // "no_repeat" | "revise_mistakes" | "all" | "repeated" | "updated"
     const page = Math.max(1, Number(url.searchParams.get("page") || 1));
     const seed = url.searchParams.get("seed") || String(Date.now());
-    const limit = 15;
+    const rawLimit = Number(url.searchParams.get("requestedCount") || 15);
+    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(50, Math.floor(rawLimit))) : 15;
     const offset = (page - 1) * limit;
 
     const { track, rows: poolRows } = await queryFilteredQuestionPool({
@@ -61,7 +63,8 @@ export async function GET(req: Request) {
       });
     }
 
-    let filtered = deduplicateQuestionItems(poolRows);
+    const { validItems } = filterValidQuestions(poolRows, "questions GET");
+    let filtered = deduplicateQuestionItems(validItems);
     if (yearTag && yearTag !== "all") {
       filtered = filtered.filter((r) => r.yearTag === yearTag);
     }
@@ -91,18 +94,48 @@ export async function GET(req: Request) {
     let resultRows: typeof filtered = [];
     let cycleResetTriggered = false;
     let optionOrders: Record<number, { options: string[]; correctIndex: number }> = {};
+    let sessionSummary: {
+      requestedCount: number;
+      actualCount: number;
+      newCountInSession: number;
+      revisionCountInSession: number;
+      fallbackCountInSession: number;
+      shortfallReason: string | null;
+      summaryLabel: string;
+    };
 
     if (view === "no_repeat" || view === "revise_mistakes") {
-      const selection = selectQuestionsWithHistory({
-        pool: filtered,
-        historyByQuestionId: historyMap,
-        count: limit,
-        mode: view === "revise_mistakes" ? "revise_mistakes" : historyMode,
-        seed,
-      });
-      resultRows = selection.selected;
-      cycleResetTriggered = selection.cycleResetTriggered;
-      optionOrders = selection.optionOrders;
+      const built = buildSession(
+        view === "revise_mistakes" ? "revise_mistakes" : historyMode,
+        {
+          trackSlug,
+          stage: stageParam,
+          paperCode: paperCodeParam,
+          chapter: chapterParam,
+          subjectId: subjectIdParam && subjectIdParam !== "all" ? Number(subjectIdParam) : null,
+          topicId: topicIdParam && topicIdParam !== "all" ? Number(topicIdParam) : null,
+          difficulty,
+          questionType,
+        },
+        limit,
+        {
+          pool: filtered,
+          historyByQuestionId: historyMap,
+          seed,
+        }
+      );
+      resultRows = built.selected;
+      cycleResetTriggered = built.cycleResetTriggered;
+      optionOrders = built.optionOrders;
+      sessionSummary = {
+        requestedCount: built.requestedCount,
+        actualCount: built.actualCount,
+        newCountInSession: built.newCountInSession,
+        revisionCountInSession: built.revisionCountInSession,
+        fallbackCountInSession: built.fallbackCountInSession,
+        shortfallReason: built.shortfallReason,
+        summaryLabel: built.summaryLabel,
+      };
 
       if (resultRows.length > 0 && view === "no_repeat") {
         await markQuestionsDealt({
@@ -110,7 +143,7 @@ export async function GET(req: Request) {
           guestToken,
           mode: historyMode,
           pickedQuestionIds: resultRows.map((r) => r.id),
-          cycleResetIds: selection.cycleResetIds,
+          cycleResetIds: built.cycleResetIds,
         });
       }
     } else {
@@ -126,6 +159,18 @@ export async function GET(req: Request) {
         sorted.sort((a, b) => a.id - b.id);
       }
       resultRows = sorted.slice(offset, offset + limit);
+      sessionSummary = {
+        requestedCount: limit,
+        actualCount: resultRows.length,
+        newCountInSession: resultRows.length,
+        revisionCountInSession: 0,
+        fallbackCountInSession: 0,
+        shortfallReason:
+          resultRows.length < limit && filtered.length < limit
+            ? `Only ${filtered.length} questions match this filter.`
+            : null,
+        summaryLabel: `${resultRows.length} question${resultRows.length === 1 ? "" : "s"} shown`,
+      };
     }
 
     const bookmarkedIds = new Set<number>();
@@ -232,6 +277,7 @@ export async function GET(req: Request) {
       subjects: trackSubjects,
       topics: trackTopics,
       progress,
+      sessionSummary,
       cycleResetTriggered,
       historyMode,
       syllabus: trackSlug === "cma" ? CMA_SYLLABUS_2022 : [],

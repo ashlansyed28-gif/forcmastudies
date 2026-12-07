@@ -20,11 +20,10 @@ import { getUserAdaptiveTargetDifficulty } from "@/lib/live-engine/pipeline";
 import { CMA_SYLLABUS_2022 } from "@/lib/cma-syllabus-2022";
 import {
   seededFisherYatesShuffle,
-  selectQuestionsWithHistory,
   shuffleOptionsWithCorrectIndex,
 } from "@/lib/no-repeat-engine";
-import { loadUserQuestionHistory, markQuestionsDealt } from "@/lib/question-history";
-import { queryFilteredQuestionPool } from "@/lib/question-pool-query";
+import { markQuestionsDealt } from "@/lib/question-history";
+import { buildServerSession } from "@/lib/session-builder";
 
 export async function GET(req: Request) {
   try {
@@ -227,38 +226,32 @@ export async function POST(req: Request) {
       difficultyFilter = await getUserAdaptiveTargetDifficulty(user.id);
     }
 
-    const { rows: poolRows } = await queryFilteredQuestionPool({
-      trackSlug: track.slug,
-      stage: d.stage,
-      paperCode: d.paperCode,
-      chapter: d.chapter,
-      subjectId: d.subjectId,
-      topicId: d.topicId,
-      difficulty: difficultyFilter,
-    });
-
-    const historyMap = await loadUserQuestionHistory({
+    const { session: initialSelection } = await buildServerSession({
+      mode: requestedMode,
+      historyMode,
+      filters: {
+        trackSlug: track.slug,
+        stage: d.stage,
+        paperCode: d.paperCode,
+        chapter: d.chapter,
+        subjectId: d.subjectId,
+        topicId: d.topicId,
+        difficulty: difficultyFilter,
+      },
+      requestedCount: qCount,
       userId: user?.id ?? null,
       guestToken,
-      mode: historyMode,
-      questionIds: poolRows.map((r) => r.id),
-    });
-
-    const initialSelection = selectQuestionsWithHistory({
-      pool: poolRows,
-      historyByQuestionId: historyMap,
-      count: qCount,
-      mode: requestedMode,
       seed: `pre-${Date.now()}-${track.id}`,
     });
 
-    if (initialSelection.selected.length === 0) {
+    if (initialSelection.actualCount === 0) {
       return NextResponse.json(
         {
           error:
-            requestedMode === "revise_mistakes"
+            initialSelection.shortfallReason ||
+            (requestedMode === "revise_mistakes"
               ? "No mistaken questions to revise in this filter yet!"
-              : "No questions matched your selected filters. Try broadening your selection.",
+              : "No questions matched your selected filters. Try broadening your selection."),
         },
         { status: 400 }
       );
@@ -269,10 +262,10 @@ export async function POST(req: Request) {
     const title =
       d.title ||
       (!user
-        ? `${track.name} Sample Mock Test`
+        ? `${track.name} Sample Mock Test (${initialSelection.actualCount} Qs)`
         : requestedMode === "revise_mistakes"
-          ? `Revise Mistakes (${initialSelection.selected.length} Qs)`
-          : `${track.name} Mock Test (${initialSelection.selected.length} Qs)`);
+          ? `Revise Mistakes (${initialSelection.actualCount} Qs)`
+          : `${track.name} Mock Test (${initialSelection.actualCount} Qs)`);
 
     const [attempt] = await db
       .insert(testAttempts)
@@ -284,7 +277,7 @@ export async function POST(req: Request) {
         status: "in_progress",
         startedAt,
         endsAt,
-        totalQuestions: initialSelection.selected.length,
+        totalQuestions: initialSelection.actualCount,
         configSnapshotJson: {
           stage: d.stage,
           paperCode: d.paperCode,
@@ -293,7 +286,13 @@ export async function POST(req: Request) {
           subjectId: d.subjectId,
           topicId: d.topicId,
           difficulty: d.difficulty,
-          questionCount: initialSelection.selected.length,
+          requestedCount: initialSelection.requestedCount,
+          questionCount: initialSelection.actualCount,
+          newCountInSession: initialSelection.newCountInSession,
+          revisionCountInSession: initialSelection.revisionCountInSession,
+          fallbackCountInSession: initialSelection.fallbackCountInSession,
+          shortfallReason: initialSelection.shortfallReason,
+          summaryLabel: initialSelection.summaryLabel,
           durationMinutes,
           perSectionSeconds: d.perSectionSeconds,
         },
@@ -336,6 +335,13 @@ export async function POST(req: Request) {
 
     return NextResponse.json({
       attemptId: attempt.id,
+      requestedCount: initialSelection.requestedCount,
+      actualCount: initialSelection.actualCount,
+      newCountInSession: initialSelection.newCountInSession,
+      revisionCountInSession: initialSelection.revisionCountInSession,
+      fallbackCountInSession: initialSelection.fallbackCountInSession,
+      shortfallReason: initialSelection.shortfallReason,
+      summaryLabel: initialSelection.summaryLabel,
       newCountInPool: initialSelection.newCountInPool,
       revisionCountInPool: initialSelection.revisionCountInPool,
       cycleResetTriggered: initialSelection.cycleResetTriggered,

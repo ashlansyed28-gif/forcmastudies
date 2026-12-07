@@ -65,6 +65,38 @@ export async function ensureNoRepeatSchema(): Promise<void> {
           CREATE INDEX IF NOT EXISTS q_history_owner_mode_idx
             ON question_attempt_history (owner_key, mode)
         `);
+        await db.execute(sql`
+          CREATE TABLE IF NOT EXISTS no_repeat_migrations (
+            version text PRIMARY KEY,
+            applied_at timestamptz NOT NULL DEFAULT now()
+          )
+        `);
+
+        // One-time migration: clear stale "seen" rows from pre-fix versions that had zero actual answers
+        // so orphaned sessions never lock users out of unseen questions.
+        const applied = await db.execute(sql`
+          INSERT INTO no_repeat_migrations (version)
+          VALUES ('v2_repair_stale_seen_progress')
+          ON CONFLICT (version) DO NOTHING
+          RETURNING version
+        `);
+        if (Array.isArray(applied.rows) && applied.rows.length > 0) {
+          await db.execute(sql`
+            DELETE FROM question_attempt_history
+            WHERE seen = true
+              AND attempt_count = 0
+              AND correct_count = 0
+              AND wrong_count = 0
+              AND last_result = 'seen'
+          `);
+          await db.execute(sql`
+            UPDATE question_attempt_history
+            SET needs_revision = false
+            WHERE wrong_count = 0
+              AND correct_count > 0
+              AND needs_revision = true
+          `);
+        }
       } catch (err) {
         globalForHistorySchema.__noRepeatSchemaReady = undefined;
         throw err;

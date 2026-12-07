@@ -16,6 +16,45 @@ export interface SelectableQuestionBase {
   options?: string[];
   optionsJson?: string[];
   correctIndex?: number;
+  correctAnswer?: number;
+}
+
+export interface SessionFiltersSummary {
+  trackSlug?: string;
+  stage?: string | null;
+  paperCode?: string | null;
+  chapter?: string | null;
+  subjectId?: number | null;
+  topicId?: number | null;
+  difficulty?: string | null;
+  questionType?: string | null;
+}
+
+export interface BuiltQuestionSession<T extends SelectableQuestionBase> {
+  mode: AttemptMode;
+  filters: SessionFiltersSummary;
+  requestedCount: number;
+  actualCount: number;
+  questions: T[];
+  selected: T[];
+  selectedIds: number[];
+  newCountInSession: number;
+  revisionCountInSession: number;
+  fallbackCountInSession: number;
+  newCountInPool: number;
+  revisionCountInPool: number;
+  masteredCountInPool: number;
+  totalUniquePool: number;
+  invalidSkippedCount: number;
+  cycleResetTriggered: boolean;
+  /** IDs whose `seen` flag should be reset for the new cycle (previously correct, excluding mistakes) */
+  cycleResetIds: number[];
+  /** Per-question option permutation keyed by question ID */
+  optionOrders: Record<number, ShuffledOptionsResult>;
+  /** Non-null when pool is smaller than requestedCount so UI never silently truncates */
+  shortfallReason: string | null;
+  /** Human-readable count breakdown synced with the exact built session */
+  summaryLabel: string;
 }
 
 export interface ShuffledOptionsResult {
@@ -167,6 +206,105 @@ export function isMistakenQuestion(state: QuestionAttemptState | undefined): boo
 }
 
 /**
+ * Validates that a loaded question has a positive ID, non-empty prompt text,
+ * at least 2 non-empty options, and a valid integer correctIndex within bounds.
+ */
+export function validateSessionQuestion<T extends SelectableQuestionBase>(
+  item: T | null | undefined
+): { valid: boolean; reason?: string; resolvedCorrectIndex: number; resolvedOptions: string[] } {
+  if (!item || typeof item !== "object") {
+    return { valid: false, reason: "Missing question object", resolvedCorrectIndex: 0, resolvedOptions: [] };
+  }
+  if (typeof item.id !== "number" || !Number.isInteger(item.id) || item.id <= 0) {
+    return { valid: false, reason: "Invalid or missing positive question id", resolvedCorrectIndex: 0, resolvedOptions: [] };
+  }
+  const rawText = (item.text ?? item.prompt ?? "").trim();
+  if (!rawText) {
+    return { valid: false, reason: "Empty question text", resolvedCorrectIndex: 0, resolvedOptions: [] };
+  }
+  const rawOpts = item.options ?? item.optionsJson;
+  if (!Array.isArray(rawOpts) || rawOpts.length < 2) {
+    return { valid: false, reason: "Question needs at least 2 options", resolvedCorrectIndex: 0, resolvedOptions: [] };
+  }
+  const cleanOpts = rawOpts.map((opt) => (typeof opt === "string" ? opt.trim() : ""));
+  if (cleanOpts.some((opt) => !opt)) {
+    return { valid: false, reason: "Question contains empty option text", resolvedCorrectIndex: 0, resolvedOptions: [] };
+  }
+  const rawCorrect =
+    typeof item.correctIndex === "number"
+      ? item.correctIndex
+      : typeof item.correctAnswer === "number"
+        ? item.correctAnswer
+        : -1;
+  if (!Number.isInteger(rawCorrect) || rawCorrect < 0 || rawCorrect >= cleanOpts.length) {
+    return {
+      valid: false,
+      reason: `Out-of-range correctAnswer index (${String(rawCorrect)}) for ${cleanOpts.length} options`,
+      resolvedCorrectIndex: 0,
+      resolvedOptions: cleanOpts,
+    };
+  }
+  return {
+    valid: true,
+    resolvedCorrectIndex: rawCorrect,
+    resolvedOptions: cleanOpts,
+  };
+}
+
+/**
+ * Filters a raw question array to valid items, logging a warning for malformed entries instead of crashing.
+ */
+export function filterValidQuestions<T extends SelectableQuestionBase>(
+  items: readonly T[],
+  contextLabel = "question-loader"
+): { validItems: T[]; skippedCount: number } {
+  const validItems: T[] = [];
+  let skippedCount = 0;
+  for (const item of items) {
+    const check = validateSessionQuestion(item);
+    if (!check.valid) {
+      skippedCount += 1;
+      console.warn(`[${contextLabel}] Skipping invalid question`, {
+        id: item?.id ?? null,
+        reason: check.reason,
+      });
+      continue;
+    }
+    validItems.push(item);
+  }
+  return { validItems, skippedCount };
+}
+
+function getAttemptTimestampMs(state: QuestionAttemptState | undefined): number {
+  if (!state || !state.lastAttemptedAt) return 0;
+  const t =
+    state.lastAttemptedAt instanceof Date
+      ? state.lastAttemptedAt.getTime()
+      : new Date(state.lastAttemptedAt).getTime();
+  return Number.isFinite(t) ? t : 0;
+}
+
+/**
+ * Sorts previously correctly-answered questions oldest-attempted-first for spaced repetition fallback,
+ * breaking timestamp ties deterministically using a seeded shuffle.
+ */
+export function sortOldestAttemptedFirst<T extends SelectableQuestionBase>(
+  items: readonly T[],
+  historyByQuestionId: Map<number, QuestionAttemptState>,
+  seed: string | number
+): T[] {
+  const tieBroken = seededFisherYatesShuffle(items, `${seed}:oldest-tie`);
+  const rankMap = new Map<number, number>(tieBroken.map((item, idx) => [item.id, idx]));
+  return [...tieBroken].sort((a, b) => {
+    const timeDiff =
+      getAttemptTimestampMs(historyByQuestionId.get(a.id)) -
+      getAttemptTimestampMs(historyByQuestionId.get(b.id));
+    if (timeDiff !== 0) return timeDiff;
+    return (rankMap.get(a.id) ?? 0) - (rankMap.get(b.id) ?? 0);
+  });
+}
+
+/**
  * Computes "X new / Y revision" pool counts for UI preview before starting a session.
  */
 export function computePoolProgressCounts<T extends { id: number }>(
@@ -202,33 +340,38 @@ export function computePoolProgressCounts<T extends { id: number }>(
 }
 
 /**
- * Core No-Repeat Question Engine:
- * 1. Deduplicates pool.
- * 2. Separates Unseen, Mistaken (~20-30% revision mix), and Correct-Seen items.
- * 3. Prioritizes unseen questions first + ~25% mistaken questions for spaced reinforcement.
- * 4. Triggers a cycle reset only once unseen items are exhausted (resetting `seen` for
- *    correctly answered questions while keeping mistaken questions as priority).
- * 5. Never repeats a question within the same session and shuffles both questions and options
- *    with a seeded Fisher-Yates shuffle.
+ * Single Source of Truth Session Builder:
+ * Builds the exact final question list for preview cards, start screens, quizzes, banks, and games.
+ *
+ * Priority fill order (zero intra-session repeats):
+ * 1. Unseen questions (with ~20-30% mistaken questions mixed in for revision).
+ * 2. Previously mistaken questions (tops up any unseen shortfall).
+ * 3. Oldest-attempted correct questions (spaced-repetition fallback + cycle reset).
+ * 4. If the valid deduplicated pool is still smaller than `requestedCount`, sets
+ *    `actualCount = uniquePool.length` and attaches an explicit `shortfallReason`.
  */
-export function selectQuestionsWithHistory<T extends SelectableQuestionBase>(params: {
-  pool: readonly T[];
-  historyByQuestionId: Map<number, QuestionAttemptState>;
-  count: number;
-  mode: AttemptMode;
-  seed: string | number;
-  mistakeRatio?: number;
-}): NoRepeatSelectionResult<T> {
-  const uniquePool = deduplicateQuestionItems(params.pool);
-  const count = Math.max(0, Math.min(params.count, uniquePool.length));
-  const ratio = Math.min(0.3, Math.max(0.2, params.mistakeRatio ?? 0.25));
+export function buildSession<T extends SelectableQuestionBase>(
+  mode: AttemptMode,
+  filters: SessionFiltersSummary,
+  requestedCount: number,
+  context: {
+    pool: readonly T[];
+    historyByQuestionId: Map<number, QuestionAttemptState>;
+    seed: string | number;
+    mistakeRatio?: number;
+  }
+): BuiltQuestionSession<T> {
+  const normalizedRequested = Math.max(1, Math.floor(Number.isFinite(requestedCount) ? requestedCount : 1));
+  const { validItems, skippedCount } = filterValidQuestions(context.pool, `buildSession:${mode}`);
+  const uniquePool = deduplicateQuestionItems(validItems);
+  const ratio = Math.min(0.3, Math.max(0.2, context.mistakeRatio ?? 0.25));
 
   const unseen: T[] = [];
   const mistakes: T[] = [];
   const correctSeen: T[] = [];
 
   for (const q of uniquePool) {
-    const h = params.historyByQuestionId.get(q.id);
+    const h = context.historyByQuestionId.get(q.id);
     if (isMistakenQuestion(h)) {
       mistakes.push(q);
     } else if (!h || !h.seen) {
@@ -240,98 +383,172 @@ export function selectQuestionsWithHistory<T extends SelectableQuestionBase>(par
 
   const newCountInPool = unseen.length;
   const revisionCountInPool = mistakes.length;
+  const masteredCountInPool = correctSeen.length;
+
+  const targetCount = Math.min(normalizedRequested, uniquePool.length);
 
   let cycleResetTriggered = false;
   let cycleResetIds: number[] = [];
+  let newCountInSession = 0;
+  let revisionCountInSession = 0;
+  let fallbackCountInSession = 0;
 
   const picked: T[] = [];
   const pickedIds = new Set<number>();
 
-  const pushUnique = (list: T[], limit: number) => {
+  const pushUniqueWithTag = (
+    list: readonly T[],
+    limit: number,
+    bucket: "new" | "revision" | "fallback"
+  ) => {
     for (const q of list) {
       if (picked.length >= limit) break;
       if (pickedIds.has(q.id)) continue;
       pickedIds.add(q.id);
       picked.push(q);
+      if (bucket === "new") newCountInSession += 1;
+      else if (bucket === "revision") revisionCountInSession += 1;
+      else fallbackCountInSession += 1;
     }
   };
 
-  if (count > 0 && uniquePool.length > 0) {
-    if (params.mode === "revise_mistakes") {
+  if (targetCount > 0 && uniquePool.length > 0) {
+    const shuffledUnseen = seededFisherYatesShuffle(unseen, `${context.seed}:unseen`);
+    const shuffledMistakes = seededFisherYatesShuffle(mistakes, `${context.seed}:mistakes`);
+    const orderedCorrectOldestFirst = sortOldestAttemptedFirst(
+      correctSeen,
+      context.historyByQuestionId,
+      context.seed
+    );
+
+    if (mode === "revise_mistakes") {
       const unseenMistakes = seededFisherYatesShuffle(
-        mistakes.filter((m) => !params.historyByQuestionId.get(m.id)?.seen),
-        `${params.seed}:umistakes`
+        mistakes.filter((m) => !context.historyByQuestionId.get(m.id)?.seen),
+        `${context.seed}:umistakes`
       );
-      const seenMistakes = seededFisherYatesShuffle(
-        mistakes.filter((m) => Boolean(params.historyByQuestionId.get(m.id)?.seen)),
-        `${params.seed}:smistakes`
+      const seenMistakes = sortOldestAttemptedFirst(
+        mistakes.filter((m) => Boolean(context.historyByQuestionId.get(m.id)?.seen)),
+        context.historyByQuestionId,
+        `${context.seed}:smistakes`
       );
-      pushUnique(unseenMistakes, count);
-      pushUnique(seenMistakes, count);
+      pushUniqueWithTag(unseenMistakes, targetCount, "revision");
+      pushUniqueWithTag(seenMistakes, targetCount, "revision");
     } else {
-      const shuffledMistakes = seededFisherYatesShuffle(mistakes, `${params.seed}:mistakes`);
-      let workingUnseen = seededFisherYatesShuffle(unseen, `${params.seed}:unseen`);
-
-      // When the unseen pool is exhausted, reset seen status for correctly answered questions
-      if (workingUnseen.length === 0 && correctSeen.length > 0) {
-        cycleResetTriggered = true;
-        cycleResetIds = correctSeen.map((q) => q.id);
-        workingUnseen = seededFisherYatesShuffle(correctSeen, `${params.seed}:cycle-reset`);
-      }
-
-      // Target 20-30% previously mistaken questions (only when mistakes exist)
+      // Reserve ~20-30% for mistaken items when mistakes exist
       const desiredMistakeSlots =
         shuffledMistakes.length > 0
           ? Math.min(
               shuffledMistakes.length,
-              count >= 4 ? Math.max(1, Math.round(count * ratio)) : Math.min(1, count)
+              targetCount >= 4 ? Math.max(1, Math.round(targetCount * ratio)) : Math.min(1, targetCount)
             )
           : 0;
 
-      // Reserve slots: first take up to (count - desiredMistakeSlots) unseen so unseen stay primary
-      const primaryUnseenLimit = Math.max(0, count - desiredMistakeSlots);
-      pushUnique(workingUnseen, primaryUnseenLimit);
-      pushUnique(shuffledMistakes, picked.length + desiredMistakeSlots);
+      // 1. Prioritize unseen questions first
+      const primaryUnseenLimit = Math.max(0, targetCount - desiredMistakeSlots);
+      pushUniqueWithTag(shuffledUnseen, primaryUnseenLimit, "new");
 
-      // If mistakes or unseen fell short of count, fill remaining slots cleanly without duplicates
-      pushUnique(workingUnseen, count);
+      // 2. Mix in ~20-30% previously mistaken questions
+      pushUniqueWithTag(shuffledMistakes, picked.length + desiredMistakeSlots, "revision");
 
-      if (picked.length < count && !cycleResetTriggered && correctSeen.length > 0) {
+      // 3. Top up any remaining slots: (a) remaining unseen, (b) remaining mistakes, (c) oldest correct
+      pushUniqueWithTag(shuffledUnseen, targetCount, "new");
+      pushUniqueWithTag(shuffledMistakes, targetCount, "revision");
+
+      if (picked.length < targetCount && orderedCorrectOldestFirst.length > 0) {
         cycleResetTriggered = true;
         cycleResetIds = correctSeen.map((q) => q.id);
-        const resetShuffled = seededFisherYatesShuffle(correctSeen, `${params.seed}:overflow-reset`);
-        pushUnique(resetShuffled, count);
-      }
-
-      if (picked.length < count) {
-        pushUnique(shuffledMistakes, count);
+        pushUniqueWithTag(orderedCorrectOldestFirst, targetCount, "fallback");
       }
     }
   }
 
-  // Final deterministic shuffle of selected questions so mistakes are naturally mixed in
-  const finalSelected = seededFisherYatesShuffle(picked, `${params.seed}:final`);
+  // Final deterministic shuffle across selected questions + options
+  const finalSelected = seededFisherYatesShuffle(picked, `${context.seed}:final`);
   const optionOrders: Record<number, ShuffledOptionsResult> = {};
 
   for (const q of finalSelected) {
-    const rawOpts = q.options ?? q.optionsJson;
-    if (Array.isArray(rawOpts) && rawOpts.length > 1) {
+    const check = validateSessionQuestion(q);
+    if (check.resolvedOptions.length >= 2) {
       optionOrders[q.id] = shuffleOptionsWithCorrectIndex(
-        rawOpts,
-        q.correctIndex ?? 0,
-        `${params.seed}:opts:${q.id}`
+        check.resolvedOptions,
+        check.resolvedCorrectIndex,
+        `${context.seed}:opts:${q.id}`
       );
     }
   }
 
+  const actualCount = finalSelected.length;
+  let shortfallReason: string | null = null;
+  if (mode === "revise_mistakes") {
+    if (actualCount === 0) {
+      shortfallReason = "No mistaken questions to revise for this selection yet.";
+    } else if (actualCount < normalizedRequested) {
+      shortfallReason = `Only ${actualCount} mistake question${actualCount === 1 ? "" : "s"} need revision for this selection.`;
+    }
+  } else if (actualCount === 0) {
+    shortfallReason = "No questions available for the selected filters yet.";
+  } else if (actualCount < normalizedRequested) {
+    shortfallReason = `Only ${actualCount} question${actualCount === 1 ? "" : "s"} available for this selection.`;
+  }
+
+  const parts: string[] = [];
+  if (newCountInSession > 0) parts.push(`${newCountInSession} new`);
+  if (revisionCountInSession > 0) parts.push(`${revisionCountInSession} revision`);
+  if (fallbackCountInSession > 0) parts.push(`${fallbackCountInSession} spaced review`);
+  const breakdown = parts.length > 0 ? ` (${parts.join(" + ")})` : "";
+  const summaryLabel = `${actualCount} question${actualCount === 1 ? "" : "s"}${breakdown}`;
+
   return {
+    mode,
+    filters,
+    requestedCount: normalizedRequested,
+    actualCount,
+    questions: finalSelected,
     selected: finalSelected,
     selectedIds: finalSelected.map((q) => q.id),
+    newCountInSession,
+    revisionCountInSession,
+    fallbackCountInSession,
     newCountInPool,
     revisionCountInPool,
+    masteredCountInPool,
     totalUniquePool: uniquePool.length,
+    invalidSkippedCount: skippedCount,
     cycleResetTriggered,
     cycleResetIds,
     optionOrders,
+    shortfallReason,
+    summaryLabel,
+  };
+}
+
+/**
+ * Compatibility wrapper around `buildSession` for existing callers.
+ */
+export function selectQuestionsWithHistory<T extends SelectableQuestionBase>(params: {
+  pool: readonly T[];
+  historyByQuestionId: Map<number, QuestionAttemptState>;
+  count: number;
+  mode: AttemptMode;
+  seed: string | number;
+  mistakeRatio?: number;
+  filters?: SessionFiltersSummary;
+}): NoRepeatSelectionResult<T> {
+  const session = buildSession(params.mode, params.filters ?? {}, params.count, {
+    pool: params.pool,
+    historyByQuestionId: params.historyByQuestionId,
+    seed: params.seed,
+    mistakeRatio: params.mistakeRatio,
+  });
+
+  return {
+    selected: session.selected,
+    selectedIds: session.selectedIds,
+    newCountInPool: session.newCountInPool,
+    revisionCountInPool: session.revisionCountInPool,
+    totalUniquePool: session.totalUniquePool,
+    cycleResetTriggered: session.cycleResetTriggered,
+    cycleResetIds: session.cycleResetIds,
+    optionOrders: session.optionOrders,
   };
 }

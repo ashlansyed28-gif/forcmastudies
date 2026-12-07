@@ -13,6 +13,7 @@ import { getCurrentUser, readGuestToken } from "@/lib/auth/session";
 import { saveAnswerSchema } from "@/lib/validators";
 import { finalizeTestAttempt } from "@/lib/test-engine";
 import { logStudentActivity } from "@/lib/activity-logger";
+import { applyOptionOrder, validateSessionQuestion } from "@/lib/no-repeat-engine";
 
 async function authorizeAttempt(attemptId: number) {
   const user = await getCurrentUser();
@@ -88,8 +89,26 @@ export async function GET(
 
     rows.sort((a, b) => a.answer.orderIndex - b.answer.orderIndex);
 
+    const validRows = rows.filter((r) => {
+      const check = validateSessionQuestion({
+        id: r.question.id,
+        text: r.question.text,
+        optionsJson: r.question.optionsJson,
+        correctIndex: r.question.correctIndex,
+      });
+      if (!check.valid) {
+        console.warn("[tests/attempt GET] Skipping malformed question", {
+          attemptId: attempt.id,
+          questionId: r.question.id,
+          reason: check.reason,
+        });
+        return false;
+      }
+      return true;
+    });
+
     const bookmarkedIds = new Set<number>();
-    if (user && rows.length > 0) {
+    if (user && validRows.length > 0) {
       const bms = await db
         .select({ questionId: bookmarks.questionId })
         .from(bookmarks)
@@ -98,7 +117,7 @@ export async function GET(
             eq(bookmarks.userId, user.id),
             inArray(
               bookmarks.questionId,
-              rows.map((r) => r.question.id)
+              validRows.map((r) => r.question.id)
             )
           )
         );
@@ -110,23 +129,17 @@ export async function GET(
       Math.floor((attempt.endsAt.getTime() - Date.now()) / 1000)
     );
 
-    return NextResponse.json({
-      attempt: {
-        id: attempt.id,
-        title: attempt.title,
-        status: attempt.status,
-        startedAt: attempt.startedAt,
-        endsAt: attempt.endsAt,
-        totalQuestions: attempt.totalQuestions,
-        config: attempt.configSnapshotJson,
-        isGuest: !attempt.userId,
-      },
-      remainingSeconds,
-      questions: rows.map((r) => ({
+    const formattedQuestions = validRows.map((r) => {
+      const displayOpts = applyOptionOrder(
+        r.question.optionsJson,
+        r.question.correctIndex,
+        r.answer.optionOrderJson
+      );
+      return {
         questionId: r.question.id,
         orderIndex: r.answer.orderIndex,
         text: r.question.text,
-        options: r.question.optionsJson,
+        options: displayOpts.options,
         difficulty: r.question.difficulty,
         subjectName: r.subjectName,
         topicName: r.topicName,
@@ -134,7 +147,22 @@ export async function GET(
         isMarkedReview: r.answer.isMarkedReview,
         timeTakenSec: r.answer.timeTakenSec,
         isBookmarked: bookmarkedIds.has(r.question.id),
-      })),
+      };
+    });
+
+    return NextResponse.json({
+      attempt: {
+        id: attempt.id,
+        title: attempt.title,
+        status: attempt.status,
+        startedAt: attempt.startedAt,
+        endsAt: attempt.endsAt,
+        totalQuestions: formattedQuestions.length,
+        config: attempt.configSnapshotJson,
+        isGuest: !attempt.userId,
+      },
+      remainingSeconds,
+      questions: formattedQuestions,
     });
   } catch (err) {
     console.error("Attempt GET error:", err);
