@@ -5,6 +5,11 @@ import { getCurrentUser, readGuestToken } from "@/lib/auth/session";
 import { resolveStrictCourse } from "@/lib/course-scope";
 import { CMA_SYLLABUS_2022 } from "@/lib/cma-syllabus-2022";
 import {
+  BCOM_FULL_SUBJECTS,
+  BSC_FULL_SUBJECTS,
+  CMA_FULL_SUBJECTS,
+} from "@/db/seed-all-subjects";
+import {
   buildSession,
   computePoolProgressCounts,
   deduplicateQuestionItems,
@@ -38,7 +43,7 @@ export async function GET(req: Request) {
     const page = Math.max(1, Number(url.searchParams.get("page") || 1));
     const seed = url.searchParams.get("seed") || String(Date.now());
     const rawLimit = Number(url.searchParams.get("requestedCount") || 15);
-    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(50, Math.floor(rawLimit))) : 15;
+    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(100, Math.floor(rawLimit))) : 15;
     const offset = (page - 1) * limit;
 
     const { track, rows: poolRows } = await queryFilteredQuestionPool({
@@ -219,13 +224,33 @@ export async function GET(req: Request) {
         highPriority: idx < 4 || item.totalAppearances >= 16,
       }));
 
-    const trackSubjects = await db
+    const rawTrackSubjects = await db
       .select()
       .from(subjects)
       .where(eq(subjects.trackId, track.id))
       .orderBy(asc(subjects.orderIndex));
 
-    const trackTopics = await db
+    const canonicalNames =
+      track.slug === "bcom"
+        ? BCOM_FULL_SUBJECTS.map((s) => s.name)
+        : track.slug === "bsc"
+          ? BSC_FULL_SUBJECTS.map((s) => s.name)
+          : track.slug === "cma"
+            ? CMA_FULL_SUBJECTS.map((s) => s.name)
+            : null;
+    const canonicalSet = canonicalNames ? new Set(canonicalNames) : null;
+    const matchedCanonical = canonicalSet
+      ? rawTrackSubjects.filter((s) => canonicalSet.has(s.name))
+      : [];
+    const trackSubjects =
+      canonicalNames && matchedCanonical.length > 0
+        ? matchedCanonical.sort(
+            (a, b) => canonicalNames.indexOf(a.name) - canonicalNames.indexOf(b.name)
+          )
+        : rawTrackSubjects;
+    const allowedSubjectIds = new Set(trackSubjects.map((s) => s.id));
+
+    const rawTrackTopics = await db
       .select({
         id: topics.id,
         subjectId: topics.subjectId,
@@ -235,6 +260,8 @@ export async function GET(req: Request) {
       .innerJoin(subjects, eq(topics.subjectId, subjects.id))
       .where(eq(subjects.trackId, track.id))
       .orderBy(asc(topics.orderIndex));
+
+    const trackTopics = rawTrackTopics.filter((t) => allowedSubjectIds.has(t.subjectId));
 
     return NextResponse.json({
       questions: resultRows.map((r) => {

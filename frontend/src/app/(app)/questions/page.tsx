@@ -66,17 +66,29 @@ function QuestionBankInner() {
   const initialTrack = params.get("track") || "";
   const initialSubject = params.get("subjectId") || "all";
   const initialTopic = params.get("topicId") || "all";
+  const initialStageParam = params.get("stage");
+  const initialStage: "all" | CmaStage =
+    initialStageParam === "foundation" ||
+    initialStageParam === "intermediate" ||
+    initialStageParam === "final"
+      ? initialStageParam
+      : "all";
+  const initialPaperCode = params.get("paperCode") || "all";
+  const initialChapter = params.get("chapter") || "all";
   const initialView = params.get("view");
+  const rawInitialCount = Number(params.get("requestedCount") || 25);
+  const initialCount = [15, 25, 50, 100].includes(rawInitialCount) ? rawInitialCount : 25;
 
   const [trackSlug, setTrackSlug] = useState(initialTrack || activeCourseSlug || "bcom");
   const [courseSubjects, setCourseSubjects] = useState<CourseSubject[]>([]);
   const [questions, setQuestions] = useState<QuestionItem[]>([]);
   const [subjectId, setSubjectId] = useState(initialSubject);
   const [topicId, setTopicId] = useState(initialTopic);
-  const [stage, setStage] = useState<"all" | CmaStage>("all");
-  const [paperCode, setPaperCode] = useState("all");
-  const [chapter, setChapter] = useState("all");
+  const [stage, setStage] = useState<"all" | CmaStage>(initialStage);
+  const [paperCode, setPaperCode] = useState(initialPaperCode);
+  const [chapter, setChapter] = useState(initialChapter);
   const [difficulty, setDifficulty] = useState("all");
+  const [requestedCount, setRequestedCount] = useState<number>(initialCount);
   const [view, setView] = useState<"no_repeat" | "revise_mistakes" | "all" | "repeated" | "updated">(
     initialView === "updated"
       ? "updated"
@@ -137,6 +149,7 @@ function QuestionBankInner() {
       difficulty,
       view,
       page: String(page),
+      requestedCount: String(requestedCount),
       seed,
     });
     if (trackSlug === "cma" && stage !== "all") q.set("stage", stage);
@@ -156,7 +169,7 @@ function QuestionBankInner() {
       setSyncNotice("Completed full question cycle! Correctly answered items reset; mistakes remain prioritized.");
       setTimeout(() => setSyncNotice(null), 4000);
     }
-  }, [trackSlug, subjectId, topicId, stage, paperCode, chapter, difficulty, view, page, seed]);
+  }, [trackSlug, subjectId, topicId, stage, paperCode, chapter, difficulty, view, page, requestedCount, seed]);
 
   useEffect(() => {
     loadQuestions();
@@ -247,15 +260,34 @@ function QuestionBankInner() {
     setReportDetails("");
   }
 
-  const activeSubject = courseSubjects.find((s) => String(s.id) === subjectId) || null;
-  const visibleTopics = activeSubject
-    ? activeSubject.topics
-    : courseSubjects.flatMap((s) => s.topics);
   const stagePapers = getCmaPapersByStage(stage);
   const selectedPaperObj =
     paperCode !== "all"
       ? CMA_SYLLABUS_2022.find((p) => p.paperCode === paperCode) ?? null
       : null;
+
+  const activeSubject = courseSubjects.find((s) => String(s.id) === subjectId) || null;
+  const stageSubjectNames =
+    trackSlug === "cma" && stage !== "all"
+      ? new Set(stagePapers.map((p) => p.subjectName))
+      : null;
+  const visibleSubjects = stageSubjectNames
+    ? courseSubjects.filter((s) => stageSubjectNames.has(s.name))
+    : courseSubjects;
+  const paperSubject =
+    trackSlug === "cma" && selectedPaperObj
+      ? courseSubjects.find((s) => s.name === selectedPaperObj.subjectName) || null
+      : null;
+
+  const topicSourceSubjects = activeSubject
+    ? [activeSubject]
+    : paperSubject
+      ? [paperSubject]
+      : visibleSubjects;
+
+  const visibleTopics = topicSourceSubjects.flatMap((s) =>
+    s.topics.map((t) => ({ ...t, subjectId: s.id }))
+  );
 
   return (
     <div className="max-w-md md:max-w-4xl mx-auto space-y-5">
@@ -405,7 +437,7 @@ function QuestionBankInner() {
       {/* Structured Subject Cards */}
       <section className="space-y-2">
         <p className="text-xs font-bold uppercase text-slate-400">
-          Subjects in {trackSlug.toUpperCase()} ({courseSubjects.length})
+          Subjects in {trackSlug.toUpperCase()} ({visibleSubjects.length})
         </p>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
           <button
@@ -413,10 +445,13 @@ function QuestionBankInner() {
             onClick={() => {
               setSubjectId("all");
               setTopicId("all");
+              setStage("all");
+              setPaperCode("all");
+              setChapter("all");
               setPage(1);
             }}
             className={`text-left rounded-2xl p-3.5 border ${
-              subjectId === "all"
+              subjectId === "all" && paperCode === "all" && stage === "all"
                 ? "bg-[#EFEAFE] border-[#7C6CF6] dark:bg-violet-950/40"
                 : "bg-white dark:bg-slate-900 border-slate-200/80 dark:border-slate-800"
             }`}
@@ -425,7 +460,7 @@ function QuestionBankInner() {
             <p className="text-xs text-slate-500">{courseSubjects.length} subjects available</p>
           </button>
 
-          {courseSubjects.slice(0, 8).map((sub) => (
+          {visibleSubjects.map((sub) => (
             <button
               key={sub.id}
               type="button"
@@ -454,23 +489,40 @@ function QuestionBankInner() {
 
       {/* Topics Strip with Star Marks */}
       <section className="space-y-2">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-xs font-bold uppercase text-slate-400 truncate">
             Topics ({visibleTopics.length}) — ★ Important
           </p>
-          <select
-            value={difficulty}
-            onChange={(e) => {
-              setDifficulty(e.target.value);
-              setPage(1);
-            }}
-            className="h-8 rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-xs font-semibold shrink-0"
-          >
-            <option value="all">All Levels</option>
-            <option value="easy">Easy</option>
-            <option value="medium">Medium</option>
-            <option value="hard">Hard</option>
-          </select>
+          <div className="flex items-center gap-2 shrink-0">
+            <select
+              value={requestedCount}
+              onChange={(e) => {
+                setRequestedCount(Number(e.target.value));
+                setPage(1);
+              }}
+              aria-label="Questions per batch"
+              className="h-8 rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-xs font-semibold shrink-0"
+            >
+              {[15, 25, 50, 100].map((n) => (
+                <option key={n} value={n}>
+                  {n} Qs
+                </option>
+              ))}
+            </select>
+            <select
+              value={difficulty}
+              onChange={(e) => {
+                setDifficulty(e.target.value);
+                setPage(1);
+              }}
+              className="h-8 rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-xs font-semibold shrink-0"
+            >
+              <option value="all">All Levels</option>
+              <option value="easy">Easy</option>
+              <option value="medium">Medium</option>
+              <option value="hard">Hard</option>
+            </select>
+          </div>
         </div>
 
         <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
@@ -494,6 +546,10 @@ function QuestionBankInner() {
               type="button"
               onClick={() => {
                 setTopicId(String(t.id));
+                setSubjectId(String(t.subjectId));
+                setChapter("all");
+                setStage("all");
+                setPaperCode("all");
                 setPage(1);
               }}
               className={`h-9 px-3.5 rounded-full text-xs font-bold shrink-0 inline-flex items-center gap-1.5 ${

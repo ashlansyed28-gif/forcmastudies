@@ -14,6 +14,7 @@ import {
 } from "@/db";
 import { AuthError, getCurrentUser } from "@/lib/auth/session";
 import { assertSameCourse } from "@/lib/course-scope";
+import { ensureCma2022BankSeeded } from "@/db/cma-2022/ensure-seeded";
 
 export async function GET(
   req: Request,
@@ -40,6 +41,10 @@ export async function GET(
 
     if (user?.trackId) {
       assertSameCourse(user.trackId, subRow.track.id);
+    }
+
+    if (subRow.track.slug === "cma") {
+      await ensureCma2022BankSeeded();
     }
 
     const url = new URL(req.url);
@@ -95,7 +100,7 @@ export async function GET(
       .innerJoin(topics, eq(questions.topicId, topics.id))
       .where(and(...qConditions))
       .orderBy(desc(questions.frequencyCount), desc(questions.id))
-      .limit(40);
+      .limit(100);
 
     const updates = await db
       .select()

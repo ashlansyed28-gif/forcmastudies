@@ -18,6 +18,7 @@ import {
   BSC_FULL_SUBJECTS,
   CMA_FULL_SUBJECTS,
 } from "@/db/seed-all-subjects";
+import { ensureCma2022BankSeeded } from "@/db/cma-2022/ensure-seeded";
 
 function getCanonicalSubjectNames(slug: string): string[] | null {
   if (slug === "bcom") return BCOM_FULL_SUBJECTS.map((s) => s.name);
@@ -40,6 +41,10 @@ export async function GET(req: Request) {
 
     if (!currentTrack) {
       return NextResponse.json({ tracks: [], currentTrack: null, subjects: [] });
+    }
+
+    if (currentTrack.slug === "cma") {
+      await ensureCma2022BankSeeded();
     }
 
     const rawTrackSubjects = await db

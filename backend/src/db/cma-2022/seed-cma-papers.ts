@@ -1,5 +1,5 @@
-import { and, eq, inArray, isNull, like } from "drizzle-orm";
-import { db, questions, subjects, topics, tracks } from "../index";
+import { and, eq, inArray, isNull, like, or } from "drizzle-orm";
+import { db, lessons, questions, subjects, topics, tracks } from "../index";
 import { CMA_SYLLABUS_2022 } from "@/lib/cma-syllabus-2022";
 import { normalizeQuestionFingerprint } from "@/lib/no-repeat-engine";
 import { ensureNoRepeatSchema } from "@/lib/question-history";
@@ -183,18 +183,27 @@ export async function seedCma2022Papers(
         .filter((id) => !canonicalSet.has(id));
 
       if (shadowTopicIds.length > 0) {
-        // Remove trivial seed-all-subjects placeholder starter questions on shadow topics
+        // Remove trivial seed-all-subjects boilerplate starter questions on shadow topics
         await db
           .delete(questions)
           .where(
             and(
               inArray(questions.topicId, shadowTopicIds),
               isNull(questions.paperCode),
-              like(questions.text, "Which best describes%")
+              or(
+                like(questions.text, "Which best describes%"),
+                like(questions.text, "In %which principle is central%"),
+                like(questions.text, "Why is % tested frequently%")
+              )
             )
           );
 
-        // Migrate any remaining non-placeholder questions to the primary canonical chapter
+        // Migrate any remaining non-placeholder questions or lessons to the primary canonical chapter
+        await db
+          .update(lessons)
+          .set({ topicId: primaryTopicId })
+          .where(inArray(lessons.topicId, shadowTopicIds));
+
         await db
           .update(questions)
           .set({
@@ -224,6 +233,7 @@ export async function seedCma2022Papers(
   let insertedCount = 0;
   let skippedDuplicates = 0;
   const today = new Date().toISOString().slice(0, 10);
+  const rowsToInsert: Array<typeof questions.$inferInsert> = [];
 
   for (const q of bank) {
     const fp = normalizeQuestionFingerprint(q.question);
@@ -246,7 +256,7 @@ export async function seedCma2022Papers(
     }
     if (!topicId) continue;
 
-    await db.insert(questions).values({
+    rowsToInsert.push({
       trackId: track.id,
       subjectId,
       topicId,
@@ -273,7 +283,14 @@ export async function seedCma2022Papers(
     });
 
     seenFingerprints.add(fp);
-    insertedCount += 1;
+  }
+
+  // Batch insert in chunks of 250 so remote Postgres/Supabase seeding finishes in ~1-2 seconds
+  const BATCH_SIZE = 250;
+  for (let i = 0; i < rowsToInsert.length; i += BATCH_SIZE) {
+    const batch = rowsToInsert.slice(i, i + BATCH_SIZE);
+    await db.insert(questions).values(batch);
+    insertedCount += batch.length;
   }
 
   return {

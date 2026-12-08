@@ -8,7 +8,11 @@ import {
   type AttemptMode,
   type QuestionAttemptState,
 } from "../lib/no-repeat-engine";
-import { CMA_SYLLABUS_2022, getCmaPapersByStage } from "../lib/cma-syllabus-2022";
+import {
+  CMA_SYLLABUS_2022,
+  findCmaPaperByCodeOrSubject,
+  getCmaPapersByStage,
+} from "../lib/cma-syllabus-2022";
 import { ALL_STRUCTURED_CMA_QUESTIONS } from "../db/cma-2022/seed-cma-papers";
 
 function makePool(n: number) {
@@ -418,5 +422,14 @@ describe("Single Source of Truth buildSession() + Follow-Up Guarantees", () => {
     expect(session.invalidSkippedCount).toBe(4);
     expect(warnSpy).toHaveBeenCalledTimes(4);
     warnSpy.mockRestore();
+  });
+
+  it("resolves exact CMA papers without colliding similar subject names (e.g. P2 vs P6/P8)", () => {
+    expect(findCmaPaperByCodeOrSubject(null, "Fundamentals of Financial and Cost Accounting")?.paperCode).toBe("P2");
+    expect(findCmaPaperByCodeOrSubject(null, "Financial Accounting")?.paperCode).toBe("P6");
+    expect(findCmaPaperByCodeOrSubject(null, "Cost Accounting")?.paperCode).toBe("P8");
+    expect(findCmaPaperByCodeOrSubject("P11", null)?.subjectName).toBe(
+      "Financial Management and Business Data Analytics"
+    );
   });
 });

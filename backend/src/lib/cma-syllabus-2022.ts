@@ -580,12 +580,17 @@ export function findCmaPaperByCodeOrSubject(
   }
   if (subjectName) {
     const lower = subjectName.trim().toLowerCase();
-    return CMA_SYLLABUS_2022.find(
+    const exact = CMA_SYLLABUS_2022.find(
       (p) =>
         p.subjectName.toLowerCase() === lower ||
-        p.name.toLowerCase() === lower ||
-        lower.includes(p.subjectName.toLowerCase())
+        p.name.toLowerCase() === lower
     );
+    if (exact) return exact;
+
+    // Fallback to longest matching canonical subject name to avoid short substring collisions
+    return [...CMA_SYLLABUS_2022]
+      .sort((a, b) => b.subjectName.length - a.subjectName.length)
+      .find((p) => lower.includes(p.subjectName.toLowerCase()));
   }
   return undefined;
 }

@@ -130,7 +130,8 @@ export default function SubjectDetailPage({
     setRefreshing(true);
     setRefreshStatus(null);
     try {
-      const res = await fetch("/api/admin/research", {
+      const endpoint = data?.isAdmin ? "/api/admin/research" : "/api/questions/refresh";
+      const res = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ subjectId: Number(subjectId) }),
@@ -140,7 +141,8 @@ export default function SubjectDetailPage({
         setRefreshStatus(json.error || "Refresh failed");
       } else {
         setRefreshStatus(
-          `Researched via ${json.result?.searchProvider}: ${json.result?.topicsUpdated} topics ranked, ${json.result?.questionsPublished} verified Qs published.`
+          json.message ||
+            `Researched via ${json.result?.searchProvider}: ${json.result?.topicsUpdated} topics ranked, ${json.result?.questionsPublished} verified Qs published.`
         );
         await loadSubject();
       }
@@ -210,8 +212,8 @@ export default function SubjectDetailPage({
           trackSlug: data.track.slug,
           subjectId: data.subject.id,
           topicId,
-          questionCount: topicId ? 5 : 15,
-          durationMinutes: topicId ? 8 : 20,
+          questionCount: 25,
+          durationMinutes: 30,
           title: title || `${data.subject.name} Timed Mock Test`,
         }),
       });
@@ -285,17 +287,15 @@ export default function SubjectDetailPage({
             <span className="rounded-full bg-white/80 dark:bg-slate-900 px-2.5 py-0.5 text-[11px] font-bold capitalize">
               {data.subject.refreshCadence} refresh
             </span>
-            {data.isAdmin && (
-              <button
-                type="button"
-                disabled={refreshing}
-                onClick={handleRefreshNow}
-                className="h-8 px-3 rounded-full bg-[#1C1C22] text-white text-xs font-bold inline-flex items-center gap-1"
-              >
-                <RefreshCw className={`h-3 w-3 ${refreshing ? "animate-spin" : ""}`} />
-                {refreshing ? "Refreshing..." : "Refresh now"}
-              </button>
-            )}
+            <button
+              type="button"
+              disabled={refreshing}
+              onClick={handleRefreshNow}
+              className="h-8 px-3 rounded-full bg-[#1C1C22] text-white text-xs font-bold inline-flex items-center gap-1"
+            >
+              <RefreshCw className={`h-3 w-3 ${refreshing ? "animate-spin" : ""}`} />
+              {refreshing ? "Syncing..." : "Sync Live Data"}
+            </button>
           </div>
         </div>
         <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-200">
@@ -550,14 +550,19 @@ export default function SubjectDetailPage({
                       <button
                         type="button"
                         onClick={() => toggleBookmark(q.id)}
-                        aria-label="Bookmark"
-                        className="h-8 w-8 rounded-full inline-flex items-center justify-center hover:bg-slate-100"
+                        aria-label="Save question"
+                        className={`h-8 px-2.5 rounded-full inline-flex items-center gap-1 text-[11px] font-bold border ${
+                          q.isBookmarked
+                            ? "bg-amber-50 border-amber-300 text-amber-800 dark:bg-amber-950/40 dark:border-amber-800 dark:text-amber-200"
+                            : "border-slate-200 dark:border-slate-700 text-slate-600 hover:bg-slate-100"
+                        }`}
                       >
                         <Star
-                          className={`h-4 w-4 ${
+                          className={`h-3.5 w-3.5 ${
                             q.isBookmarked ? "fill-amber-400 text-amber-400" : "text-slate-400"
                           }`}
                         />
+                        {q.isBookmarked ? "Saved" : "Save"}
                       </button>
                     </div>
                   </div>
@@ -651,7 +656,7 @@ export default function SubjectDetailPage({
               >
                 <div className="min-w-0">
                   <p className="font-bold text-sm truncate">{t.name}</p>
-                  <p className="text-[11px] text-slate-500">5 Qs • 8 Min Drill</p>
+                  <p className="text-[11px] text-slate-500">Up to 25 Qs • 30 Min Drill</p>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button

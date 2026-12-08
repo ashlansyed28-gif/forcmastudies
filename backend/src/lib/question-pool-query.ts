@@ -1,5 +1,6 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { db, questions, subjects, topics, tracks } from "@/db";
+import { ensureCma2022BankSeeded } from "@/db/cma-2022/ensure-seeded";
 import { findCmaPaperByCodeOrSubject } from "./cma-syllabus-2022";
 
 export interface PoolFilterParams {
@@ -14,6 +15,10 @@ export interface PoolFilterParams {
 }
 
 export async function queryFilteredQuestionPool(filters: PoolFilterParams) {
+  if (filters.trackSlug === "cma") {
+    await ensureCma2022BankSeeded();
+  }
+
   const [track] = await db
     .select()
     .from(tracks)
@@ -32,12 +37,13 @@ export async function queryFilteredQuestionPool(filters: PoolFilterParams) {
 
   const hasSpecificPaper = Boolean(filters.paperCode && filters.paperCode !== "all");
   const hasSpecificChapter = Boolean(filters.chapter && filters.chapter !== "all");
+  const hasSpecificTopic = Boolean(filters.topicId && Number.isFinite(filters.topicId));
 
-  // Avoid conflicting double-filters when an explicit paperCode/chapter filter is active
+  // Enforce strict topic matching whenever a topicId is selected; avoid conflicting paper/subject double-locks
   if (!hasSpecificPaper && filters.subjectId && Number.isFinite(filters.subjectId)) {
     conditions.push(eq(questions.subjectId, filters.subjectId));
   }
-  if (!hasSpecificChapter && filters.topicId && Number.isFinite(filters.topicId)) {
+  if (hasSpecificTopic && filters.topicId) {
     conditions.push(eq(questions.topicId, filters.topicId));
   }
   if (filters.difficulty && filters.difficulty !== "all") {
@@ -94,19 +100,19 @@ export async function queryFilteredQuestionPool(filters: PoolFilterParams) {
     const inferredPaper = findCmaPaperByCodeOrSubject(row.paperCode, row.subjectName);
     const effectiveStage = (row.stage || inferredPaper?.stage || "").toLowerCase();
     const effectivePaperCode = (row.paperCode || inferredPaper?.paperCode || "").toUpperCase();
-    const effectiveChapter = (row.chapter || row.topicName || "").toLowerCase();
+    const effectiveChapter = (row.chapter || row.topicName || "").toLowerCase().trim();
 
     if (stageFilter && effectiveStage !== stageFilter) return false;
     if (paperFilter && effectivePaperCode !== paperFilter) return false;
-    if (chapterFilter) {
-      const tagHit = Array.isArray(row.tagsJson)
-        ? row.tagsJson.some((t) => t.toLowerCase().includes(chapterFilter))
-        : false;
-      if (
-        !effectiveChapter.includes(chapterFilter) &&
-        !row.topicSlug.toLowerCase().includes(chapterFilter) &&
-        !tagHit
-      ) {
+    // Match chapter strictly on chapter/topicName (never loose tag substrings that leak other chapters)
+    if (chapterFilter && !hasSpecificTopic) {
+      const normalizedTopic = row.topicName.toLowerCase().trim();
+      const chapterMatches =
+        effectiveChapter === chapterFilter ||
+        effectiveChapter.includes(chapterFilter) ||
+        normalizedTopic === chapterFilter ||
+        normalizedTopic.includes(chapterFilter);
+      if (!chapterMatches) {
         return false;
       }
     }

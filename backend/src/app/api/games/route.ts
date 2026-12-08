@@ -17,6 +17,7 @@ import {
   BSC_FULL_SUBJECTS,
   CMA_FULL_SUBJECTS,
 } from "@/db/seed-all-subjects";
+import { ensureCma2022BankSeeded } from "@/db/cma-2022/ensure-seeded";
 import { AuthError, requireUser } from "@/lib/auth/session";
 import {
   applyQualifyingActionForStreak,
@@ -129,6 +130,10 @@ export async function GET(req: Request) {
     const bookmarkedQuestionIds = userBookmarks.map((b) => b.questionId);
 
     // Load canonical subjects for track
+    if (activeTrackSlug === "cma") {
+      await ensureCma2022BankSeeded();
+    }
+
     const rawSubjects = trackRow
       ? await db
           .select()

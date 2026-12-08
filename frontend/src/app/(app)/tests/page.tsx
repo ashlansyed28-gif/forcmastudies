@@ -19,6 +19,7 @@ import {
   type CmaStage,
 } from "@/lib/cma-syllabus-2022";
 import { runOneTimeClientProgressMigration } from "@/lib/client-progress-migration";
+import { useCourse } from "@/components/providers/CourseProvider";
 
 interface CourseSubject {
   id: number;
@@ -46,21 +47,36 @@ interface AttemptSummary {
 function TestsHubInner() {
   const router = useRouter();
   const params = useSearchParams();
-  const initialTrack = params.get("track") || "bcom";
+  const { trackSlug: activeCourseSlug } = useCourse();
+  const initialTrackParam = params.get("track");
+  const initialTrack: "bcom" | "bsc" | "cma" =
+    initialTrackParam === "bsc" || initialTrackParam === "cma" || initialTrackParam === "bcom"
+      ? initialTrackParam
+      : activeCourseSlug || "bcom";
   const initialSubject = params.get("subjectId") || "all";
+  const initialTopic = params.get("topicId") || "all";
+  const initialStageParam = params.get("stage");
+  const initialStage: "all" | CmaStage =
+    initialStageParam === "foundation" ||
+    initialStageParam === "intermediate" ||
+    initialStageParam === "final"
+      ? initialStageParam
+      : "all";
+  const initialPaperCode = params.get("paperCode") || "all";
+  const initialChapter = params.get("chapter") || "all";
+  const rawInitialCount = Number(params.get("questionCount") || 20);
+  const initialCount = Number.isFinite(rawInitialCount) && rawInitialCount > 0 ? rawInitialCount : 20;
 
-  const [trackSlug, setTrackSlug] = useState<"bcom" | "bsc" | "cma">(
-    initialTrack === "bsc" || initialTrack === "cma" ? initialTrack : "bcom"
-  );
+  const [trackSlug, setTrackSlug] = useState<"bcom" | "bsc" | "cma">(initialTrack);
   const [courseSubjects, setCourseSubjects] = useState<CourseSubject[]>([]);
   const [recentAttempts, setRecentAttempts] = useState<AttemptSummary[]>([]);
   const [subjectId, setSubjectId] = useState(initialSubject);
-  const [topicId, setTopicId] = useState("all");
-  const [stage, setStage] = useState<"all" | CmaStage>("all");
-  const [paperCode, setPaperCode] = useState("all");
-  const [chapter, setChapter] = useState("all");
+  const [topicId, setTopicId] = useState(initialTopic);
+  const [stage, setStage] = useState<"all" | CmaStage>(initialStage);
+  const [paperCode, setPaperCode] = useState(initialPaperCode);
+  const [chapter, setChapter] = useState(initialChapter);
   const [difficulty, setDifficulty] = useState<"all" | "easy" | "medium" | "hard">("all");
-  const [questionCount, setQuestionCount] = useState(20);
+  const [questionCount, setQuestionCount] = useState(initialCount);
   const [durationMinutes, setDurationMinutes] = useState(25);
   const [perSectionSeconds, setPerSectionSeconds] = useState(0);
   const [showBuilder, setShowBuilder] = useState(true);
@@ -89,6 +105,12 @@ function TestsHubInner() {
   useEffect(() => {
     runOneTimeClientProgressMigration();
   }, []);
+
+  useEffect(() => {
+    if (!initialTrackParam && activeCourseSlug) {
+      setTrackSlug(activeCourseSlug);
+    }
+  }, [activeCourseSlug, initialTrackParam]);
 
   const stagePapers = getCmaPapersByStage(stage);
   const selectedPaperObj =
@@ -172,10 +194,25 @@ function TestsHubInner() {
   }
 
   const activeSubject = courseSubjects.find((s) => String(s.id) === subjectId);
-  const filteredTopics = activeSubject
-    ? activeSubject.topics
-    : courseSubjects.flatMap((s) => s.topics);
-  const importantTopics = courseSubjects.flatMap((s) =>
+  const paperSubject =
+    trackSlug === "cma" && selectedPaperObj
+      ? courseSubjects.find((s) => s.name === selectedPaperObj.subjectName)
+      : undefined;
+  const stageSubjectNameSet =
+    trackSlug === "cma" && stage !== "all"
+      ? new Set(stagePapers.map((p) => p.subjectName))
+      : null;
+
+  const scopedSubjects = activeSubject
+    ? [activeSubject]
+    : paperSubject
+      ? [paperSubject]
+      : stageSubjectNameSet
+        ? courseSubjects.filter((s) => stageSubjectNameSet.has(s.name))
+        : courseSubjects;
+
+  const filteredTopics = scopedSubjects.flatMap((s) => s.topics);
+  const importantTopics = scopedSubjects.flatMap((s) =>
     s.topics
       .filter((t) => t.isImportant || t.isStarred)
       .map((t) => ({ ...t, subjectId: s.id, subjectName: s.name }))
